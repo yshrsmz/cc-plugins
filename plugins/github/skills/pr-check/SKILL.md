@@ -212,7 +212,7 @@ After evaluating all comments, present your complete analysis to the user with:
 - Confirm: "I have evaluated all [count] inline comments and [count] review summaries verified in step 2.5"
 - If counts don't match, stop and go back to retrieve missing comments
 
-**Then wait for user confirmation before proceeding with fixes.**
+**Then ask the user to confirm the decisions with the question tool before proceeding with fixes** (`AskUserQuestion` in Claude Code; see [runtime.md](../../references/runtime.md)). Text written earlier in the same turn may not be shown while the question is open, so put the count summary and each finding's proposed decision in the question and the option descriptions. Do not end the turn with a question in prose.
 
 ## 3.5. Propose preventive updates
 
@@ -257,7 +257,7 @@ Present a table of all proposed entries:
 
 ### Decision flow
 
-Ask the user **per-row** whether to add each proposal, using the same UX as the FIX NOW / DEFER / SKIP decision flow in step 3.
+Ask the user **per-row** whether to add each proposal with the question tool, the same way as the decision in step 3.
 
 - **ADD** — include this preventive update
 - **SKIP** — don't add this entry
