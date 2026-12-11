@@ -100,7 +100,7 @@ For each comment evaluated in `pr-check`, match it to its corresponding review t
 - [ ] Already-resolved threads are identified (will be skipped)
 - [ ] Comment count matches the pr-check evaluation count
 
-**Wait for user confirmation before proceeding.**
+**Ask the user to confirm with the question tool before proceeding** (`AskUserQuestion` in Claude Code; see [runtime.md](../../references/runtime.md)). Put the replies to be posted and the threads to be resolved in the question, because text written earlier in the same turn may not be shown while it is open. Do not end the turn with a question in prose.
 
 ## 5. Execute replies and resolve - MANDATORY EXECUTION
 
