@@ -498,7 +498,7 @@ After the push, report the outcome of every finding evaluated in step 3 back on 
 
 ### Inline comment threads
 
-Reply to each evaluated inline comment thread and resolve it according to its decision by following steps 3–6 of the [pr-reply skill](../pr-reply/SKILL.md), using the evaluation from step 3 of this run. Skip threads that already have a reply from the earlier "Check for existing replies".
+Reply to each evaluated inline comment thread with its decision and then resolve it by following steps 3–6 of the [pr-reply skill](../pr-reply/SKILL.md), using the evaluation from step 3 of this run. Threads you decided not to fix (SKIP, DEFER) are resolved too, after a reply that gives the reason (for DEFER, the URL of the Issue or task that tracks it). Do not reply again to threads that already have a reply from the earlier "Check for existing replies"; resolve them if they are still unresolved.
 
 ### Findings that appear only in a summary
 
