@@ -498,7 +498,7 @@ After the push, report the outcome of every finding evaluated in step 3 back on 
 
 ### Inline comment threads
 
-Reply to each evaluated inline comment thread with its decision and then resolve it by following steps 3–6 of the [pr-reply skill](../pr-reply/SKILL.md), using the evaluation from step 3 of this run. Threads you decided not to fix (SKIP, DEFER) are resolved too, after a reply that gives the reason (for DEFER, the URL of the Issue or task that tracks it). Do not reply again to threads that already have a reply from the earlier "Check for existing replies"; resolve them if they are still unresolved.
+Reply to each evaluated inline comment thread with its decision and then resolve it by following steps 3–6 of the [pr-reply skill](../pr-reply/SKILL.md), using the evaluation from step 3 of this run. Threads you decided not to fix (SKIP, and DEFER with the URL of the Issue or task that tracks it) are resolved too, after a reply that gives the reason. A DEFER without such a URL (step 3, rule 4) gets a reply with the reason but stays unresolved, and goes into the step 8 report. Do not reply again to threads that already have a reply from the earlier "Check for existing replies"; resolve them if they are still unresolved, except a DEFER without a tracking URL.
 
 ### Findings that appear only in a summary
 
@@ -510,4 +510,4 @@ gh pr comment {PR_NUMBER} --body-file <file containing the comment>
 
 ## 8. Final report
 
-Report to the user what was fixed (with commit SHAs), what was skipped and why, and what was deferred with its Issue or task URL. List separately every deferred finding without an Issue (step 3, rule 4) together with the reason it was deferred and why no Issue was created, so that nothing deferred is left untracked.
+Report to the user what was fixed (with commit SHAs), what was skipped and why, and what was deferred with its Issue or task URL. List separately every deferred finding without an Issue (step 3, rule 4), with its thread URL (left unresolved), the reason it was deferred, and why no Issue was created, so that nothing deferred is left untracked.
