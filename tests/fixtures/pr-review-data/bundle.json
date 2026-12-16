@@ -9,111 +9,298 @@
   "viewer": "me",
   "inline_comments": [
     {
-      "id": 101, "node_id": "PRRC_101",
-      "created_at": "2026-01-01T10:00:00Z", "updated_at": "2026-01-01T10:00:01Z",
-      "path": "src/a.py", "line": 10, "original_line": 10,
-      "user": {"login": "reviewer-bot[bot]", "type": "Bot"},
-      "in_reply_to_id": null, "performed_via_github_app": null,
+      "id": 101,
+      "node_id": "PRRC_101",
+      "created_at": "2026-01-01T10:00:00Z",
+      "updated_at": "2026-01-01T10:00:01Z",
+      "path": "src/a.py",
+      "line": 10,
+      "original_line": 10,
+      "user": {
+        "login": "reviewer-bot[bot]",
+        "type": "Bot"
+      },
+      "in_reply_to_id": null,
+      "performed_via_github_app": null,
       "body": "Missing null check."
     },
     {
-      "id": 102, "node_id": "PRRC_102",
-      "created_at": "2026-01-01T10:01:00Z", "updated_at": "2026-01-01T10:01:00Z",
-      "path": "src/a.py", "line": 20, "original_line": 20,
-      "user": {"login": "reviewer-bot[bot]", "type": "Bot"},
-      "in_reply_to_id": null, "performed_via_github_app": null,
+      "id": 102,
+      "node_id": "PRRC_102",
+      "created_at": "2026-01-01T10:01:00Z",
+      "updated_at": "2026-01-01T10:01:00Z",
+      "path": "src/a.py",
+      "line": 20,
+      "original_line": 20,
+      "user": {
+        "login": "reviewer-bot[bot]",
+        "type": "Bot"
+      },
+      "in_reply_to_id": null,
+      "performed_via_github_app": null,
       "minimized_reason": "outdated",
       "body": "Hidden as outdated."
     },
     {
-      "id": 103, "node_id": "PRRC_103",
-      "created_at": "2026-01-01T11:00:00Z", "updated_at": "2026-01-01T11:00:00Z",
-      "path": "src/a.py", "line": null, "original_line": 10,
-      "user": {"login": "me", "type": "User"},
-      "in_reply_to_id": 101, "performed_via_github_app": null,
+      "id": 103,
+      "node_id": "PRRC_103",
+      "created_at": "2026-01-01T11:00:00Z",
+      "updated_at": "2026-01-01T11:00:00Z",
+      "path": "src/a.py",
+      "line": null,
+      "original_line": 10,
+      "user": {
+        "login": "me",
+        "type": "User"
+      },
+      "in_reply_to_id": 101,
+      "performed_via_github_app": null,
       "body": "Fixed in 1234567."
     },
     {
-      "id": 104, "node_id": "PRRC_104",
-      "created_at": "2026-01-01T09:00:00Z", "updated_at": "2026-01-01T09:00:00Z",
-      "path": "src/b.py", "line": 3, "original_line": 3,
-      "user": {"login": "github-actions[bot]", "type": "Bot"},
-      "in_reply_to_id": null, "performed_via_github_app": {"name": "GitHub Actions"},
+      "id": 104,
+      "node_id": "PRRC_104",
+      "created_at": "2026-01-01T09:00:00Z",
+      "updated_at": "2026-01-01T09:00:00Z",
+      "path": "src/b.py",
+      "line": 3,
+      "original_line": 3,
+      "user": {
+        "login": "github-actions[bot]",
+        "type": "Bot"
+      },
+      "in_reply_to_id": null,
+      "performed_via_github_app": {
+        "name": "GitHub Actions"
+      },
       "body": "Lint annotation."
     },
     {
-      "id": 105, "node_id": "PRRC_105",
-      "created_at": "2026-01-01T08:00:00Z", "updated_at": "2026-01-01T12:00:00Z",
-      "path": "src/c.py", "line": 7, "original_line": 7,
-      "user": {"login": "alice", "type": "User"},
-      "in_reply_to_id": null, "performed_via_github_app": null,
+      "id": 105,
+      "node_id": "PRRC_105",
+      "created_at": "2026-01-01T08:00:00Z",
+      "updated_at": "2026-01-01T12:00:00Z",
+      "path": "src/c.py",
+      "line": 7,
+      "original_line": 7,
+      "user": {
+        "login": "alice",
+        "type": "User"
+      },
+      "in_reply_to_id": null,
+      "performed_via_github_app": null,
       "body": "Why is this needed?"
     }
   ],
   "reviews": [
-    {"id": 201, "submitted_at": "2026-01-01T07:00:00Z", "user": {"login": "alice", "type": "User"}, "state": "CHANGES_REQUESTED", "body": "Old review."},
-    {"id": 202, "submitted_at": "2026-01-01T13:00:00Z", "user": {"login": "alice", "type": "User"}, "state": "COMMENTED", "body": "Latest review."},
-    {"id": 203, "submitted_at": "2026-01-01T14:00:00Z", "user": {"login": "alice", "type": "User"}, "state": "APPROVED", "body": ""},
-    {"id": 204, "submitted_at": "2026-01-01T09:30:00Z", "user": {"login": "reviewer-bot[bot]", "type": "Bot"}, "state": "COMMENTED", "body": "Reviewed 1 file. Low-severity findings (2)."},
-    {"id": 205, "submitted_at": "2026-01-01T09:40:00Z", "user": {"login": "bob", "type": "User"}, "state": "APPROVED", "body": null}
+    {
+      "id": 201,
+      "submitted_at": "2026-01-01T07:00:00Z",
+      "user": {
+        "login": "alice",
+        "type": "User"
+      },
+      "state": "CHANGES_REQUESTED",
+      "body": "Old review.",
+      "commit_id": "0123456789012345678901234567890123456789"
+    },
+    {
+      "id": 202,
+      "submitted_at": "2026-01-01T13:00:00Z",
+      "user": {
+        "login": "alice",
+        "type": "User"
+      },
+      "state": "COMMENTED",
+      "body": "Latest review.",
+      "commit_id": "0123456789012345678901234567890123456789"
+    },
+    {
+      "id": 203,
+      "submitted_at": "2026-01-01T14:00:00Z",
+      "user": {
+        "login": "alice",
+        "type": "User"
+      },
+      "state": "APPROVED",
+      "body": "",
+      "commit_id": "0123456789012345678901234567890123456789"
+    },
+    {
+      "id": 204,
+      "submitted_at": "2026-01-01T09:30:00Z",
+      "user": {
+        "login": "reviewer-bot[bot]",
+        "type": "Bot"
+      },
+      "state": "COMMENTED",
+      "body": "Reviewed 1 file. Low-severity findings (2).",
+      "commit_id": "0123456789012345678901234567890123456789"
+    },
+    {
+      "id": 205,
+      "submitted_at": "2026-01-01T09:40:00Z",
+      "user": {
+        "login": "bob",
+        "type": "User"
+      },
+      "state": "APPROVED",
+      "body": null,
+      "commit_id": "0123456789012345678901234567890123456789"
+    },
+    {
+      "id": 206,
+      "submitted_at": "2026-01-01T15:10:00Z",
+      "commit_id": "abcdef1234567890abcdef1234567890abcdef12",
+      "user": {
+        "login": "copilot-pull-request-reviewer[bot]",
+        "type": "Bot"
+      },
+      "state": "COMMENTED",
+      "body": "## Pull request overview\nCopilot reviewed 2 out of 2 changed files."
+    },
+    {
+      "id": 207,
+      "submitted_at": "2026-01-01T15:20:00Z",
+      "commit_id": "2222222222222222222222222222222222222222",
+      "user": {
+        "login": "peer-review[bot]",
+        "type": "Bot"
+      },
+      "state": "COMMENTED",
+      "body": "レビューした head: `2222222222222222222222222222222222222222`。前回の修正 https://github.com/octo/widgets/commit/abcdef1234567890abcdef1234567890abcdef12 は見ていません。"
+    }
   ],
   "issue_comments": [
     {
-      "id": 301, "html_url": "https://github.com/octo/widgets/pull/12#issuecomment-301",
-      "created_at": "2026-01-01T06:00:00Z", "updated_at": "2026-01-01T15:00:00Z",
-      "user": {"login": "greptile-apps[bot]", "type": "Bot"},
+      "id": 301,
+      "html_url": "https://github.com/octo/widgets/pull/12#issuecomment-301",
+      "created_at": "2026-01-01T06:00:00Z",
+      "updated_at": "2026-01-01T15:00:00Z",
+      "user": {
+        "login": "greptile-apps[bot]",
+        "type": "Bot"
+      },
       "body": "## Summary\nSee the earlier fix in https://github.com/octo/widgets/commit/9999999999999999999999999999999999999999.\n\nLast reviewed commit: [fix(github): handle (nested) parens](https://github.com/octo/widgets/commit/abcdef1234567890abcdef1234567890abcdef12)"
     },
     {
-      "id": 302, "html_url": "https://github.com/octo/widgets/pull/12#issuecomment-302",
-      "created_at": "2026-01-01T16:00:00Z", "updated_at": "2026-01-01T16:00:02Z",
-      "user": {"login": "greptile-apps[bot]", "type": "Bot"},
+      "id": 302,
+      "html_url": "https://github.com/octo/widgets/pull/12#issuecomment-302",
+      "created_at": "2026-01-01T16:00:00Z",
+      "updated_at": "2026-01-01T16:00:02Z",
+      "user": {
+        "login": "greptile-apps[bot]",
+        "type": "Bot"
+      },
       "body": "## Summary\nLast reviewed commit: [chore: bump](https://github.com/octo/widgets/commit/1111111aaaa)"
     },
     {
-      "id": 303, "html_url": "https://github.com/octo/widgets/pull/12#issuecomment-303",
-      "created_at": "2026-01-01T14:30:00Z", "updated_at": "2026-01-01T14:30:00Z",
-      "user": {"login": "me", "type": "User"},
+      "id": 303,
+      "html_url": "https://github.com/octo/widgets/pull/12#issuecomment-303",
+      "created_at": "2026-01-01T14:30:00Z",
+      "updated_at": "2026-01-01T14:30:00Z",
+      "user": {
+        "login": "me",
+        "type": "User"
+      },
       "body": "  @greptile review  "
     },
     {
-      "id": 304, "html_url": "https://github.com/octo/widgets/pull/12#issuecomment-304",
-      "created_at": "2026-01-01T05:00:00Z", "updated_at": "2026-01-01T05:00:00Z",
-      "user": {"login": "linear[bot]", "type": "Bot"},
+      "id": 304,
+      "html_url": "https://github.com/octo/widgets/pull/12#issuecomment-304",
+      "created_at": "2026-01-01T05:00:00Z",
+      "updated_at": "2026-01-01T05:00:00Z",
+      "user": {
+        "login": "linear[bot]",
+        "type": "Bot"
+      },
       "body": "<p><a href=\"https://linear.app/x/issue/X-1\">X-1</a></p>"
     },
     {
-      "id": 305, "html_url": "https://github.com/octo/widgets/pull/12#issuecomment-305",
-      "created_at": "2026-01-01T04:00:00Z", "updated_at": "2026-01-01T04:00:00Z",
-      "user": {"login": "carol", "type": "User"},
+      "id": 305,
+      "html_url": "https://github.com/octo/widgets/pull/12#issuecomment-305",
+      "created_at": "2026-01-01T04:00:00Z",
+      "updated_at": "2026-01-01T04:00:00Z",
+      "user": {
+        "login": "carol",
+        "type": "User"
+      },
       "body": ""
     },
     {
-      "id": 306, "html_url": "https://github.com/octo/widgets/pull/12#issuecomment-306",
-      "created_at": "2026-01-01T17:00:00Z", "updated_at": "2026-01-01T17:00:00Z",
-      "user": {"login": "me", "type": "User"},
+      "id": 306,
+      "html_url": "https://github.com/octo/widgets/pull/12#issuecomment-306",
+      "created_at": "2026-01-01T17:00:00Z",
+      "updated_at": "2026-01-01T17:00:00Z",
+      "user": {
+        "login": "me",
+        "type": "User"
+      },
       "body": "Outcomes of the findings without an inline thread:\n- reviewer-bot: Skipped."
+    },
+    {
+      "id": 308,
+      "html_url": "https://github.com/octo/widgets/pull/12#issuecomment-308",
+      "created_at": "2026-01-01T15:00:00Z",
+      "updated_at": "2026-01-01T18:00:00Z",
+      "user": {
+        "login": "peer-review[bot]",
+        "type": "Bot"
+      },
+      "body": "<!-- peer-review-summary head=3333333333333333333333333333333333333333 state=done reviewed=abcdef1234567890abcdef1234567890abcdef12 -->\n## Review summary\n- Latest: head `abcdef123456`"
     }
   ],
   "review_threads": [
     {
-      "id": "PRRT_1", "isResolved": false, "isOutdated": false,
-      "path": "src/a.py", "line": 10, "originalLine": 10,
+      "id": "PRRT_1",
+      "isResolved": false,
+      "isOutdated": false,
+      "path": "src/a.py",
+      "line": 10,
+      "originalLine": 10,
       "comments": {
         "totalCount": 2,
         "nodes": [
-          {"id": "PRRC_101", "databaseId": 101, "createdAt": "2026-01-01T10:00:00Z", "author": {"login": "reviewer-bot"}, "body": "Missing null check."},
-          {"id": "PRRC_103", "databaseId": 103, "createdAt": "2026-01-01T11:00:00Z", "author": {"login": "me"}, "body": "Fixed in 1234567."}
+          {
+            "id": "PRRC_101",
+            "databaseId": 101,
+            "createdAt": "2026-01-01T10:00:00Z",
+            "author": {
+              "login": "reviewer-bot"
+            },
+            "body": "Missing null check."
+          },
+          {
+            "id": "PRRC_103",
+            "databaseId": 103,
+            "createdAt": "2026-01-01T11:00:00Z",
+            "author": {
+              "login": "me"
+            },
+            "body": "Fixed in 1234567."
+          }
         ]
       }
     },
     {
-      "id": "PRRT_2", "isResolved": true, "isOutdated": true,
-      "path": "src/c.py", "line": null, "originalLine": 7,
+      "id": "PRRT_2",
+      "isResolved": true,
+      "isOutdated": true,
+      "path": "src/c.py",
+      "line": null,
+      "originalLine": 7,
       "comments": {
         "totalCount": 150,
         "nodes": [
-          {"id": "PRRC_105", "databaseId": 105, "createdAt": "2026-01-01T08:00:00Z", "author": {"login": "alice"}, "body": "Why is this needed?"}
+          {
+            "id": "PRRC_105",
+            "databaseId": 105,
+            "createdAt": "2026-01-01T08:00:00Z",
+            "author": {
+              "login": "alice"
+            },
+            "body": "Why is this needed?"
+          }
         ]
       }
     }

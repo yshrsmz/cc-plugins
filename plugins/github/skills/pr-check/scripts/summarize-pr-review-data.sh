@@ -7,22 +7,24 @@
 # （chmod はしない。bash に渡して実行する）
 #
 # options:
-#   --label <text>         ボットがサマリーに書く「レビューしたコミット」のラベル。
-#                          既定は Greptile の "Last reviewed commit"。`<label>: ... commit/<sha>` の
-#                          形から SHA を取り出す
+#   --label <text>         ボットがサマリーに書く「レビューしたコミット」のラベル。繰り返して
+#                          指定でき、指定すると既定を置き換える。既定は "Last reviewed commit"
+#                          （Greptile）と "レビューした head"（peer-review）。`<label>: `<sha>`` か
+#                          `<label>: ... commit/<sha>` の形から SHA を取り出す。HTML コメントの
+#                          `reviewed=<sha>` はラベルに関係なく読む
 #   --requested-at <time>  最新の再レビュー依頼の時刻（例: 2026-01-02T03:04:05Z）。
 #                          省略すると、1 行で @ か / で始まる一般コメントのうち最新のものを使う
 
 set -euo pipefail
 
-label="Last reviewed commit"
+labels=()
 requested_at=""
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --label)
       [ "$#" -ge 2 ] || { echo "--label には値が要ります" >&2; exit 2; }
-      label="$2"
+      labels+=("$2")
       shift
       ;;
     --requested-at)
@@ -31,7 +33,7 @@ while [ "$#" -gt 0 ]; do
       shift
       ;;
     -h|--help)
-      sed -n '2,15p' "${BASH_SOURCE[0]}"
+      sed -n '2,17p' "${BASH_SOURCE[0]}"
       exit 0
       ;;
     *)
@@ -42,11 +44,17 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 
-# 空のラベルは本文のどこにでも一致し、無関係な commit URL を拾う。
-if [ -z "$label" ]; then
-  echo "--label に空文字は使えません" >&2
-  exit 2
+if [ "${#labels[@]}" -eq 0 ]; then
+  labels=("Last reviewed commit" "レビューした head")
 fi
+
+# 空のラベルは本文のどこにでも一致し、無関係な commit URL を拾う。
+for label in "${labels[@]}"; do
+  if [ -z "$label" ]; then
+    echo "--label に空文字は使えません" >&2
+    exit 2
+  fi
+done
 
 if [ -n "$requested_at" ] && ! [[ "$requested_at" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]; then
   echo "--requested-at は 2026-01-02T03:04:05Z の形で渡してください: $requested_at" >&2
@@ -55,4 +63,6 @@ fi
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-jq --arg label "$label" --arg requested_at "$requested_at" -f "$script_dir/summarize-pr-review-data.jq"
+labels_json="$(jq -n '$ARGS.positional' --args "${labels[@]}")"
+
+jq --argjson labels "$labels_json" --arg requested_at "$requested_at" -f "$script_dir/summarize-pr-review-data.jq"

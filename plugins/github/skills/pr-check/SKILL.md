@@ -65,7 +65,7 @@ When in doubt, evaluate it; looking at one comment too many is cheaper than drop
 3. **Focus on inline comments for specific actionable issues**
 4. **Evaluate the findings listed in a summary the same way as inline comments** - this covers review bodies and the summaries bots post as issue comments. Do not treat a summary as one overall remark; each finding listed in it is evaluated on its own (counted in step 2.5)
 5. **Comments sorted by newest first** - most recent feedback takes priority
-6. **Decide whether a bot has re-reviewed by commit SHA first** - `updated_at` is only supporting evidence; see below
+6. **Decide whether a bot has re-reviewed by commit first** - the review's `commit_id`, then the SHA in the summary; `updated_at` is only supporting evidence; see below
 
 What gets filtered out: comments with a `minimized_reason` field (hidden by GitHub), old reviews superseded by newer ones from the same reviewer, empty review bodies, and bot comments from GitHub Actions (unless relevant; they stay in `items` with `via_github_actions: true` so you can decide).
 
@@ -73,15 +73,20 @@ What gets filtered out: comments with a `minimized_reason` field (hidden by GitH
 
 Many review bots do not post a new comment when they have nothing new to say; they edit their existing summary in place. Only `updated_at` changes, and the comment count stays the same. So never report "no response yet" just because no new comment appeared. Equally, do not conclude "responded" just because `updated_at` moved. Decide in this order, using `re_review.bots[]` (one entry per bot, or per author whose summary carries the label).
 
-#### Check 1 (preferred): match the reviewed commit SHA against the PR HEAD
+#### Check 1 (preferred): match the reviewed commit against the PR HEAD
 
-This is the only reliable check. Many bots write the commit they reviewed into the summary (Greptile writes `Last reviewed commit: <sha>`). The script extracts that commit per summary, anchored on the label, and compares it with `re_review.head_sha` by prefix. `sha_check` is:
+This is the only reliable check. The script compares two sources with `re_review.head_sha`, in this order of preference:
 
-- `match`: a summary points at HEAD → ✅ responded
-- `no_match`: no summary points at HEAD (still an older commit) → ⏳ not yet responded (waiting for the re-review after the push)
-- `not_stated`: the bot has no labelled summary at all → go to check 2. An empty extraction means "no label or commit in the summary", not "no match"
+1. The `commit_id` of the bot's formal reviews (`pulls/{N}/reviews` with a body): the commit GitHub recorded when the review was submitted. It works for bots that never write a SHA, such as Copilot. Result: `review_commit_check` (`match` / `no_match` / `none`).
+2. The commit the bot writes into its summary, anchored on its label: `` <label>: `<sha>` `` or `<label>: ... commit/<sha>` (Greptile writes `Last reviewed commit:` followed by a link to `.../commit/<sha>`, peer-review writes `` レビューした head: `<sha>` ``), or `reviewed=<sha>` in an HTML comment. Compared by prefix, because bots may write a short SHA. Result: `sha_check` (`match` / `no_match` / `not_stated`).
 
-Labels differ per bot. The default label is Greptile's `Last reviewed commit`; for another bot, rerun the pipeline with `--label "<label>"` on the summarize script. If you cannot identify the label the bot uses, skip check 1 and go to check 2 rather than guessing.
+`commit_check` combines them, and `basis` names the source it rests on:
+
+- `result: match`: a review or a summary points at HEAD → ✅ responded. An in-place edited summary can point at HEAD while the bot's last formal review is older, so a match from either source counts
+- `result: no_match`: nothing points at HEAD (still an older commit) → ⏳ not yet responded (waiting for the re-review after the push)
+- `result: unknown`: the bot has neither a formal review nor a labelled summary → go to check 2. An empty extraction means "no label or commit in the summary", not "no match"
+
+Labels differ per bot. The defaults are `Last reviewed commit` (Greptile) and `レビューした head` (peer-review); for another bot, rerun the pipeline with `--label "<label>"` on the summarize script (repeatable; it replaces the defaults). If you cannot identify the label the bot uses and it has no formal review, skip check 1 and go to check 2 rather than guessing.
 
 #### Check 2 (supporting): compare `updated_at` with the latest request
 
