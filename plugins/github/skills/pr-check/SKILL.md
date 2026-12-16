@@ -33,7 +33,7 @@ bash "<absolute-path-to-this-skill>/scripts/fetch-pr-review-data.sh" {owner} {re
   | bash "<absolute-path-to-this-skill>/scripts/summarize-pr-review-data.sh"
 ```
 
-The host comes from gh: for GitHub Enterprise, prefix both commands with `GH_HOST=<host>`. If the fetch fails, stop and report the error; do not evaluate a partial retrieval. The output has these keys:
+The host comes from gh: for GitHub Enterprise, prefix both commands with `GH_HOST=<host>`. If the fetch fails, the pipeline exits non-zero (the summarize script rejects empty input, so this holds without `pipefail`); stop and report the error, and do not evaluate a partial retrieval. The output has these keys:
 
 - `inline_comments`: `count`, `reviewers`, `by_reviewer`, `edited`, `replies`, `github_actions_count`, and `items` (newest first; `via_github_actions` marks comments from GitHub Actions)
 - `reviews`: `count` (reviewers with a non-empty summary), `reviewers`, and `items` (the latest summary per reviewer, newest first)

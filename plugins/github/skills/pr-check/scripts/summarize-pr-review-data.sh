@@ -65,4 +65,16 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 labels_json="$(jq -n '$ARGS.positional' --args "${labels[@]}")"
 
-jq --argjson labels "$labels_json" --arg requested_at "$requested_at" -f "$script_dir/summarize-pr-review-data.jq"
+# fetch が失敗すると stdin は空になる。jq は空の入力では何も出さずに成功するので、
+# そのままだとパイプライン全体が成功に見える（呼び出し側が pipefail を付けていない限り）。
+# 入力が JSON のオブジェクトであることを先に確かめ、そうでなければ失敗にする。
+# -e はこの確認にだけ使う。整形の出力（false や null は出さない）には付けない。
+input="$(mktemp)"
+trap 'rm -f "$input"' EXIT
+cat > "$input"
+if ! jq -e 'type == "object"' "$input" >/dev/null 2>&1; then
+  echo "入力が空か、JSON のオブジェクトではありません。fetch-pr-review-data.sh が失敗していないか確認してください" >&2
+  exit 1
+fi
+
+jq --argjson labels "$labels_json" --arg requested_at "$requested_at" -f "$script_dir/summarize-pr-review-data.jq" "$input"

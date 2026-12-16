@@ -244,6 +244,14 @@ class SummarizeTests(unittest.TestCase):
         self.assertEqual(out["re_review"]["labels"], ["Last reviewed commit", "Reviewed at"])
         self.assertEqual(self.bot(out, "greptile-apps[bot]")["sha_check"], "match")
 
+    def test_fails_on_input_that_is_not_a_bundle(self):
+        # fetch が失敗すると stdin は空になる。jq は空の入力で成功するので、明示的に失敗させる。
+        for stdin in ("", "\n  \n", "[]", "null", "{not json"):
+            with self.subTest(stdin=stdin):
+                result = run(["bash", str(SUMMARIZE)], stdin=stdin)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(result.stdout, "")
+
     def test_leaves_out_pending_reviews(self):
         # 自分の pending review は本文があっても submitted_at が null。再レビュー依頼（303）が
         # あるときに時刻を比べると、null が fromdateiso8601 に渡って全体が落ちていた。
@@ -384,6 +392,18 @@ class FetchTests(unittest.TestCase):
         del pages["repos/octo/widgets/issues/12/comments"]
 
         result = self.fetch(pages, "octo", "widgets", "12")
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+
+    def test_a_failed_fetch_fails_the_pipeline_without_pipefail(self):
+        # SKILL.md の書き方どおりのパイプライン。pipefail が無くても、終了コードは summarize のもの。
+        pages = self.pages()
+        del pages["repos/octo/widgets/issues/12/comments"]
+        env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}",
+                   PR_PAGES=json.dumps(pages), GH_CALLS=str(self.calls))
+
+        result = run(["bash", "-c", 'set +o pipefail; bash "$1" octo widgets 12 | bash "$2"', "-", str(FETCH), str(SUMMARIZE)], env=env)
 
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(result.stdout, "")
