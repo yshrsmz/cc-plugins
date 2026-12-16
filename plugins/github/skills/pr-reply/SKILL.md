@@ -29,7 +29,7 @@ Review the conversation history to find the `pr-check` evaluation results. Extra
 - **Skip/Defer reason** (for SKIP/DEFER items)
 - **Issue or task URL** that tracks the follow-up (for DEFER items)
 
-Also collect the findings that appear only in a review summary or in a bot's general comment (counted in pr-check step 2.5), with the summary each came from (reviewer and heading) and the same fields as above.
+Also collect the findings that have no inline thread (counted in pr-check step 2.5): those listed only in a review summary, and those in any general comment classified as review feedback, whether a bot or a human wrote it. Record the comment each came from (author and heading, or a short quote for a comment without headings) and the same fields as above.
 
 **CRITICAL**: If `pr-check` results are NOT found in the current conversation, STOP and ask the user to either:
 1. Run `pr-check` first, or
@@ -82,7 +82,9 @@ gh api repos/{owner}/{repo}/pulls/{PR_NUMBER}/comments --paginate --jq '
 
 ### Check for existing replies
 
-A comment with a non-null `in_reply_to_id` is a reply in the thread of that comment. If a thread already has a reply that reports the outcome of this evaluation (for example from an earlier run), do not reply to it again; mark it as already replied in the plan. If that thread is still unresolved, resolve it without a new reply, unless it is a DEFER without an Issue or task URL, which stays unresolved.
+A comment with a non-null `in_reply_to_id` is a reply in the thread of that comment. A thread counts as already replied only when one of its replies reports the outcome of this evaluation: the same decision, with its fix commit, reason, or tracking URL (for example from an earlier run). Any other reply, such as a reviewer's follow-up question or an earlier acknowledgment, does not count, and that thread still gets the outcome reply.
+
+Mark already-replied threads in the plan and do not reply to them again. If such a thread is still unresolved, resolve it without a new reply, unless it is a DEFER without an Issue or task URL, which stays unresolved.
 
 ## 4. Map evaluation results to threads
 
@@ -110,7 +112,7 @@ For each comment evaluated in `pr-check`, match it to its corresponding review t
 - [ ] Every DEFER item has an Issue or task URL, or is listed as deferred without an Issue for the summary
 - [ ] Comment count matches the pr-check evaluation count
 
-**Ask the user to confirm with the question tool before proceeding** (`AskUserQuestion` in Claude Code; see [runtime.md](../../references/runtime.md)). Put the replies to be posted, the threads to be resolved, and the PR comment for summary-only findings in the question, because text written earlier in the same turn may not be shown while it is open. Do not end the turn with a question in prose.
+**Ask the user to confirm with the question tool before proceeding** (`AskUserQuestion` in Claude Code; see [runtime.md](../../references/runtime.md)). Put the replies to be posted, the threads to be resolved, and the PR comment for findings without an inline thread (after leaving out outcomes already reported) in the question, because text written earlier in the same turn may not be shown while it is open. Do not end the turn with a question in prose.
 
 ## 5. Execute replies and resolve - MANDATORY EXECUTION
 
@@ -155,9 +157,21 @@ gh api graphql -f query='
 ' -f threadId='{thread_node_id}'
 ```
 
-### e. Findings that appear only in a summary — one PR comment:
+### e. Findings without an inline thread — one PR comment:
 
-Summaries have no reply thread and cannot be resolved, so report the outcome of every summary-only finding in a single PR comment, including the ones that were not fixed. For each finding, name the summary (reviewer and heading) and write what the rules below prescribe for its decision. Skip this when there are no summary-only findings.
+Summaries and general comments have no reply thread and cannot be resolved, so report the outcome of every finding collected in step 2 without an inline thread in a single PR comment, including the ones that were not fixed. For each finding, name the comment it came from (author and heading) and write what the rules below prescribe for its decision.
+
+Before writing the comment, check whether an outcome was already reported, so that rerunning this skill or running it after pr-check does not post the same report twice. Fetch the general comments posted by the account you are using:
+
+```bash
+me=$(gh api user --jq '.login')
+gh api repos/{owner}/{repo}/issues/{PR_NUMBER}/comments --paginate --slurp | jq -r --arg me "$me" 'add
+  | [.[] | select(.user.login == $me)]
+  | sort_by(.created_at)
+  | .[] | "Created: \(.created_at)\nURL: \(.html_url)\nBody: \(.body)\n---"'
+```
+
+Leave out every finding whose outcome one of those comments already reports with the same decision and the same fix commit, reason, or tracking URL. A finding whose decision or details changed since then is reported again. Post only the remaining findings, and skip the comment when none remain (note the skipped findings in the summary). Skip this step entirely when there are no findings without an inline thread.
 
 ```bash
 gh pr comment {PR_NUMBER} --body-file <file containing the comment>
@@ -185,11 +199,11 @@ After all operations complete, present a summary:
 - Replied and left unresolved: U comments (DEFER without a tracking URL)
 - Already replied, resolved without a new reply: Y comments
 - Already resolved: Z comments (skipped)
-- Summary-only findings reported in a PR comment: V findings
+- Findings without an inline thread reported in a PR comment: V findings (already reported earlier, not posted again: R)
 - Failed: W comments (list details if any)
 
 ### Deferred without an Issue (threads left unresolved)
 - [finding] - [thread URL] - [why it was deferred] - [why no Issue was created]
 ```
 
-List every deferred finding that has no Issue or task URL under "Deferred without an Issue", or write "none". Each inline one is a thread you left unresolved, so the count matches "Replied and left unresolved"; summary-only ones have no thread and are listed without a thread URL.
+List every deferred finding that has no Issue or task URL under "Deferred without an Issue", or write "none". Each inline one is a thread you left unresolved, so the count matches "Replied and left unresolved"; findings without an inline thread have none and are listed without a thread URL.
