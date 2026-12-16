@@ -1,0 +1,171 @@
+# fetch-pr-review-data.sh の出力を、pr-check / pr-reply が読む形に整える。
+# 呼び出しは summarize-pr-review-data.sh から。引数:
+#   $label        … ボットがサマリーに書く「レビューしたコミット」のラベル
+#   $requested_at … 最新の再レビュー依頼の時刻（空文字なら一般コメントから候補を拾う）
+#
+# 分類（一般コメントがレビュー指摘か通知か）や、サマリーにある指摘の数え上げはしない。
+# それは SKILL.md の手順でモデルが判断する。ここは材料と機械的に決まる値だけを返す。
+
+def ts: fromdateiso8601;
+
+def edit_delay:
+  if .created_at == null or .updated_at == null then null
+  else (.updated_at | ts) - (.created_at | ts) end;
+
+def has_body: (.body // "") != "";
+
+# 削除されたアカウントのコメントは user が null になる。GitHub の画面と同じく ghost と呼ぶ。
+def login: .user.login // "ghost";
+
+def is_bot: (.user.type // "") == "Bot" or (login | endswith("[bot]"));
+
+def regex_escape: gsub("(?<c>[\\\\.^$|?*+()\\[\\]{}])"; "\\\(.c)");
+
+def tally: group_by(.) | map({key: .[0], value: length}) | from_entries;
+
+# 1 行で、@ か / で始まるコメント。`@<bot> review` やスラッシュコマンドの候補。
+# 本当に再レビューの依頼かはモデルが確かめる。
+def looks_like_trigger:
+  (.body // "" | gsub("^\\s+|\\s+$"; "")) as $b
+  | ($b | test("\n") | not) and ($b | test("^[@/][A-Za-z0-9]"));
+
+(.pr.head_sha // "") as $head
+| if $head == "" then error("pr.head_sha is empty; cannot match reviewed commits against HEAD") else . end
+| .viewer as $viewer
+| ($label | regex_escape) as $label_re
+
+# --- インラインコメント（minimized を除く） ---
+| [.inline_comments[] | select(has("minimized_reason") | not)] as $inline
+| ($inline
+   | map({
+       id, node_id, created_at, updated_at,
+       edited: (.updated_at != .created_at),
+       edit_delay_seconds: edit_delay,
+       path,
+       line: (.line // .original_line),
+       author: login,
+       author_type: .user.type,
+       in_reply_to_id,
+       via_github_actions: (.performed_via_github_app.name == "GitHub Actions"),
+       body
+     })
+   | sort_by(.created_at) | reverse) as $inline_items
+
+# --- レビューサマリー（本文のあるもの。レビュアーごとに最新の 1 件） ---
+| [.reviews[] | select(has_body)] as $reviews_all
+| ($reviews_all
+   | group_by(login)
+   | map(sort_by(.submitted_at) | reverse | .[0])
+   | map({id, submitted_at, author: login, author_type: .user.type, state, body})
+   | sort_by(.submitted_at) | reverse) as $review_items
+
+# --- 一般コメント（本文のあるもの） ---
+| [.issue_comments[] | select(has_body)] as $issue_all
+| ($issue_all
+   | map({
+       id, created_at, updated_at,
+       edited: (.updated_at != .created_at),
+       edit_delay_seconds: edit_delay,
+       author: login,
+       author_type: .user.type,
+       by_viewer: (login == $viewer),
+       looks_like_trigger: looks_like_trigger,
+       url: .html_url,
+       body
+     })
+   | sort_by(.created_at) | reverse) as $issue_items
+
+# --- 再レビュー依頼の時刻 ---
+| ([$issue_items[] | select(.looks_like_trigger) | .created_at] | max) as $detected_request
+| (if $requested_at != "" then {at: $requested_at, source: "argument"}
+   elif $detected_request != null then {at: $detected_request, source: "detected"}
+   else {at: null, source: "none"} end) as $request
+
+# --- ボットのサマリーと、レビューしたコミットの照合 ---
+# ラベルでアンカーして取り出す。本文の他の commit URL（関連 PR や過去の修正へのリンク）を
+# 位置で拾うと、無関係な SHA を取ってどちら向きにも誤る。
+# `.*?` は最短一致。`[^)]*?` だと `fix(github): ...` のように括弧を含むコミットタイトルで外れる。
+| ([$issue_all[] | {source: "issue_comment", raw: .}]
+   + [$reviews_all[] | {source: "review", raw: .}]
+   | map(select((.raw | is_bot) or (.raw.body | test($label_re))))
+   | map(
+       .raw as $c
+       | ($c.body | [capture($label_re + ":.*?commit/(?<sha>[0-9a-f]{7,40})")] | first | .sha // null) as $sha
+       | ($c.updated_at // $c.submitted_at) as $last
+       | {
+           author: ($c | login),
+           source,
+           id: $c.id,
+           created_at: ($c.created_at // $c.submitted_at),
+           updated_at: ($c.updated_at // null),
+           edited: ($c.updated_at != null and $c.updated_at != $c.created_at),
+           edit_delay_seconds: ($c | edit_delay),
+           reviewed_sha: $sha,
+           # ボットは 7〜12 桁の短い SHA を書くことがあるので、等値でなく前方一致で比べる。
+           # 取り出すのは 16 進の部分だけなので `/commit/` などの接頭辞は残らない。
+           # 空の SHA は `startswith("")` で何にでも一致してしまう。空は照合に使わない。
+           points_at_head: ($sha != null and ($sha | length) > 0 and ($head | startswith($sha))),
+           last_activity_at: $last,
+           after_request: (if $request.at == null then null else ($last | ts) > ($request.at | ts) end)
+         })
+   | group_by(.author)
+   | map(
+       (sort_by(.last_activity_at) | reverse) as $s
+       | ([$s[] | .reviewed_sha | select(. != null)]) as $shas
+       | {
+           author: $s[0].author,
+           # どれか 1 つのサマリーが HEAD を指していれば対応済み。並び順に依存しない。
+           sha_check: (if any($s[]; .points_at_head) then "match"
+                       elif ($shas | length) > 0 then "no_match"
+                       else "not_stated" end),
+           reviewed_shas: $shas,
+           summaries: [$s[] | del(.author)]
+         })) as $bots
+
+| {
+    pr: .pr,
+    viewer: $viewer,
+    inline_comments: {
+      count: ($inline | length),
+      reviewers: ([$inline[] | login] | unique),
+      by_reviewer: ([$inline[] | login] | tally),
+      github_actions_count: ([$inline_items[] | select(.via_github_actions)] | length),
+      edited: [$inline_items[] | select(.edited) | {id, author, created_at, updated_at, edit_delay_seconds}],
+      replies: [$inline_items[] | select(.in_reply_to_id != null) | {id, author, in_reply_to_id}],
+      items: $inline_items
+    },
+    reviews: {
+      count: ($review_items | length),
+      reviewers: ([$reviews_all[] | login] | unique),
+      items: $review_items
+    },
+    issue_comments: {
+      count: ($issue_items | length),
+      authors: ([$issue_items[] | .author] | unique),
+      edited: [$issue_items[] | select(.edited) | {id, author, created_at, updated_at, edit_delay_seconds}],
+      items: $issue_items
+    },
+    threads: [
+      .review_threads[]
+      | .comments.nodes as $c
+      | {
+          thread_id: .id,
+          is_resolved: .isResolved,
+          is_outdated: .isOutdated,
+          path,
+          line: (.line // .originalLine),
+          root_comment_id: $c[0].databaseId,
+          root_author: ($c[0].author.login // "ghost"),
+          root_body: $c[0].body,
+          comments_truncated: (.comments.totalCount > ($c | length)),
+          replies: [$c[1:][] | {comment_id: .databaseId, author: (.author.login // "ghost"), created_at: .createdAt, body}]
+        }
+    ],
+    re_review: {
+      head_sha: $head,
+      label: $label,
+      requested_at: $request.at,
+      requested_at_source: $request.source,
+      bots: $bots
+    }
+  }
