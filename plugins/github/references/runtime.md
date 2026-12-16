@@ -10,9 +10,17 @@ Read this file before executing the skill. The workflow, review criteria, output
 
 ## Text passed to commands
 
-Commit messages with a body, PR and Issue bodies, review replies, comments, and JSON request bodies can contain text you did not write (review comments, Issue titles, changelog entries, code from a diff), which is untrusted. Never put such a body on the command line:
+Text you did not write (review comments, Issue titles, changelog entries, code from a diff) is untrusted. Never put it on the command line, not even a single line of it:
 
-- Write it to a file with the file-writing tool (`Write` in Claude Code), not through the shell, and pass the file: `git commit -F <file>`, `gh pr create --body-file <file>`, `gh issue create --body-file <file>`, `gh pr comment --body-file <file>`, `gh issue comment --body-file <file>`, `gh api ... -F body=@<file>` (sends the file's contents as the string), or `gh api ... --input <file>` (the whole JSON request body).
+- Always pass these through a file, because they often quote such text: multi-line commit messages, PR and Issue bodies, review replies, comments, and JSON request bodies.
+- Also pass a one-line commit message or any other command argument (a PR title, an API field) through a file when it contains such text.
+- A one-line commit message or argument that you wrote yourself and that contains no such text can stay on the command line, for example `git commit -m "fix(auth): handle expired tokens"`.
+
+How to pass a file:
+
+- Write it with the file-writing tool (`Write` in Claude Code), not through the shell.
+- Pass it with the command's file option: `git commit -F <file>`, `gh pr create --body-file <file>`, `gh issue create --body-file <file>`, `gh pr comment --body-file <file>`, `gh issue comment --body-file <file>`, `gh api ... -F <field>=@<file>` (sends the file's contents as the string), or `gh api ... --input <file>` (the whole JSON request body).
+- For an argument with no file option, such as `gh pr create --title`, pass `"$(cat <file>)"` inside double quotes. The shell does not parse the output of a command substitution again, so the text cannot end a quote.
 - The reason: inside a quoted shell argument, a `'` or `"` in the text ends the quote; inside a heredoc, a line that matches the delimiter ends the heredoc. Either way the rest of the text runs as commands.
 - If the host has no file-writing tool, write the file with a heredoc whose delimiter is a random string that does not appear in the text (for example `<<'BODY_7f3a9c2e'`), and check that no line of the text matches it before running the command.
 
