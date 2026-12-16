@@ -47,12 +47,12 @@ Check that total retrieved = evaluated + not evaluated (a difference means a com
 
 ### Bot Response Status:
 - PR HEAD SHA: [sha]
-- Commit reviewed by the bot: [sha / not stated in the summary]
-- SHA match: ✅ match (responded) / ❌ no match (not yet responded) / N/A (not stated)
+- Commit reviewed by the bot: [review commit_id / sha from the summary / neither]
+- Commit match: ✅ match (responded) / ❌ no match (not yet responded) / N/A (unknown)
 - Latest re-review request: [time / none]
 - updated_at of the bot's summary: [time]
 - Verdict: ✅ responded / ⏳ not yet responded / ❓ undecidable (ask the user) / N/A
-- Based on: [SHA match / updated_at plus summary content]
+- Based on: [review commit_id / summary SHA / updated_at plus summary content]
 
 ### Verification Status:
 - [ ] Retrieved all inline comments

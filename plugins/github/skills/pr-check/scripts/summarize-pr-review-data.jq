@@ -1,6 +1,6 @@
 # fetch-pr-review-data.sh の出力を、pr-check / pr-reply が読む形に整える。
 # 呼び出しは summarize-pr-review-data.sh から。引数:
-#   $label        … ボットがサマリーに書く「レビューしたコミット」のラベル
+#   $labels       … ボットがサマリーに書く「レビューしたコミット」のラベルの配列
 #   $requested_at … 最新の再レビュー依頼の時刻（空文字なら一般コメントから候補を拾う）
 #
 # 分類（一般コメントがレビュー指摘か通知か）や、サマリーにある指摘の数え上げはしない。
@@ -21,6 +21,18 @@ def is_bot: (.user.type // "") == "Bot" or (login | endswith("[bot]"));
 
 def regex_escape: gsub("(?<c>[\\\\.^$|?*+()\\[\\]{}])"; "\\\(.c)");
 
+# サマリー本文から「レビューしたコミット」を取り出す。次の順に試す。
+#   - ラベルの直後の SHA。`<label>: `<sha>``（バッククォート）か `<label>: ... commit/<sha>`（URL）
+#   - HTML コメントの `reviewed=<sha>`（同じコメントにある `head=<sha>` などは拾わない）
+# ラベルでアンカーするのは、本文の他の commit URL（関連 PR や過去の修正へのリンク）を位置で
+# 拾うと、無関係な SHA を取ってどちら向きにも誤るため。バッククォートを先に試すのは、
+# `.*?commit/` が同じ行の後ろにある別の commit URL まで読み進めてしまうため。
+# `.*?` は最短一致。`[^)]*?` だと `fix(github): ...` のように括弧を含むコミットタイトルで外れる。
+def reviewed_sha($label_re):
+  ([capture("(?:" + $label_re + "):\\s*(?:`|.*?commit/)(?<sha>[0-9a-f]{7,40})")] | first | .sha)
+  // ([capture("<!--[^>]*?\\breviewed=(?<sha>[0-9a-f]{7,40})")] | first | .sha)
+  // null;
+
 def tally: group_by(.) | map({key: .[0], value: length}) | from_entries;
 
 # 1 行で、@ か / で始まるコメント。`@<bot> review` やスラッシュコマンドの候補。
@@ -32,7 +44,7 @@ def looks_like_trigger:
 (.pr.head_sha // "") as $head
 | if $head == "" then error("pr.head_sha is empty; cannot match reviewed commits against HEAD") else . end
 | .viewer as $viewer
-| ($label | regex_escape) as $label_re
+| ($labels | map(regex_escape) | join("|")) as $label_re
 
 # --- インラインコメント（minimized を除く） ---
 | [.inline_comments[] | select(has("minimized_reason") | not)] as $inline
@@ -82,15 +94,15 @@ def looks_like_trigger:
    else {at: null, source: "none"} end) as $request
 
 # --- ボットのサマリーと、レビューしたコミットの照合 ---
-# ラベルでアンカーして取り出す。本文の他の commit URL（関連 PR や過去の修正へのリンク）を
-# 位置で拾うと、無関係な SHA を取ってどちら向きにも誤る。
-# `.*?` は最短一致。`[^)]*?` だと `fix(github): ...` のように括弧を含むコミットタイトルで外れる。
+# 材料は 2 つ。formal review の commit_id（GitHub がレビューの時点の commit を記録する。
+# 本文に SHA を書かない Copilot でも使える）と、サマリー本文に書かれた SHA。
 | ([$issue_all[] | {source: "issue_comment", raw: .}]
    + [$reviews_all[] | {source: "review", raw: .}]
-   | map(select((.raw | is_bot) or (.raw.body | test($label_re))))
+   | map(select((.raw | is_bot) or (.raw.body | test("(?:" + $label_re + ")"))))
    | map(
        .raw as $c
-       | ($c.body | [capture($label_re + ":.*?commit/(?<sha>[0-9a-f]{7,40})")] | first | .sha // null) as $sha
+       | ($c.body | reviewed_sha($label_re)) as $sha
+       | (if .source == "review" then ($c.commit_id // null) else null end) as $commit_id
        | ($c.updated_at // $c.submitted_at) as $last
        | {
            author: ($c | login),
@@ -105,6 +117,8 @@ def looks_like_trigger:
            # 取り出すのは 16 進の部分だけなので `/commit/` などの接頭辞は残らない。
            # 空の SHA は `startswith("")` で何にでも一致してしまう。空は照合に使わない。
            points_at_head: ($sha != null and ($sha | length) > 0 and ($head | startswith($sha))),
+           review_commit_id: $commit_id,
+           review_points_at_head: ($commit_id != null and $commit_id == $head),
            last_activity_at: $last,
            after_request: (if $request.at == null then null else ($last | ts) > ($request.at | ts) end)
          })
@@ -112,12 +126,28 @@ def looks_like_trigger:
    | map(
        (sort_by(.last_activity_at) | reverse) as $s
        | ([$s[] | .reviewed_sha | select(. != null)]) as $shas
+       | ([$s[] | .review_commit_id | select(. != null)]) as $commit_ids
+       # どれか 1 つが HEAD を指していれば対応済み。並び順に依存しない。
+       | (if any($s[]; .review_points_at_head) then "match"
+          elif ($commit_ids | length) > 0 then "no_match"
+          else "none" end) as $review_check
+       | (if any($s[]; .points_at_head) then "match"
+          elif ($shas | length) > 0 then "no_match"
+          else "not_stated" end) as $sha_check
        | {
            author: $s[0].author,
-           # どれか 1 つのサマリーが HEAD を指していれば対応済み。並び順に依存しない。
-           sha_check: (if any($s[]; .points_at_head) then "match"
-                       elif ($shas | length) > 0 then "no_match"
-                       else "not_stated" end),
+           # commit_id を優先し、無ければ本文の SHA。どちらも無ければ unknown（時刻で判断する）。
+           # 一致は根拠を問わず一致とする。その場で編集されたサマリーだけが HEAD を指し、
+           # formal review は古い commit のまま、ということがあるため。
+           commit_check: (
+             if $review_check == "match" then {result: "match", basis: "review_commit_id"}
+             elif $sha_check == "match" then {result: "match", basis: "summary_sha"}
+             elif $review_check == "no_match" then {result: "no_match", basis: "review_commit_id"}
+             elif $sha_check == "no_match" then {result: "no_match", basis: "summary_sha"}
+             else {result: "unknown", basis: "none"} end),
+           review_commit_check: $review_check,
+           review_commit_ids: $commit_ids,
+           sha_check: $sha_check,
            reviewed_shas: $shas,
            summaries: [$s[] | del(.author)]
          })) as $bots
@@ -163,7 +193,7 @@ def looks_like_trigger:
     ],
     re_review: {
       head_sha: $head,
-      label: $label,
+      labels: $labels,
       requested_at: $request.at,
       requested_at_source: $request.source,
       bots: $bots

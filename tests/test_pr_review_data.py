@@ -88,24 +88,24 @@ class SummarizeTests(unittest.TestCase):
     def test_keeps_only_the_latest_review_with_a_body_per_reviewer(self):
         reviews = self.summarize()["reviews"]
 
-        self.assertEqual(reviews["count"], 2)
-        self.assertEqual(reviews["reviewers"], ["alice", "reviewer-bot[bot]"])
+        self.assertEqual(reviews["count"], 4)
+        self.assertEqual(reviews["reviewers"], ["alice", "copilot-pull-request-reviewer[bot]", "pod-review[bot]", "reviewer-bot[bot]"])
         # 本文の無い 203（APPROVED）と null の 205 は数えず、alice は 202 が最新。
-        self.assertEqual([r["id"] for r in reviews["items"]], [202, 204])
+        self.assertEqual([r["id"] for r in reviews["items"]], [207, 206, 202, 204])
 
     def test_lists_general_comments_with_a_body(self):
         issue = self.summarize()["issue_comments"]
 
-        self.assertEqual(issue["count"], 5)
+        self.assertEqual(issue["count"], 6)
         self.assertNotIn(305, [c["id"] for c in issue["items"]])
-        self.assertEqual(issue["authors"], ["greptile-apps[bot]", "linear[bot]", "me"])
+        self.assertEqual(issue["authors"], ["greptile-apps[bot]", "linear[bot]", "me", "pod-review[bot]"])
         by_id = {c["id"]: c for c in issue["items"]}
         self.assertTrue(by_id[306]["by_viewer"])
         self.assertFalse(by_id[301]["by_viewer"])
         self.assertTrue(by_id[303]["looks_like_trigger"])
         self.assertFalse(by_id[306]["looks_like_trigger"])
         self.assertEqual(by_id[302]["edit_delay_seconds"], 2)
-        self.assertEqual([e["id"] for e in issue["edited"]], [302, 301])
+        self.assertEqual([e["id"] for e in issue["edited"]], [302, 308, 301])
 
     def test_any_summary_pointing_at_head_counts_as_responded(self):
         # 新しいサマリー（302）は古いコミットを指し、古いサマリー（301）がその場で編集されて
@@ -121,6 +121,51 @@ class SummarizeTests(unittest.TestCase):
 
         self.assertEqual(summary["reviewed_sha"], HEAD)
         self.assertTrue(summary["points_at_head"])
+
+    def test_uses_the_review_commit_id_when_the_body_has_no_sha(self):
+        # Copilot は本文に SHA を書かない。GitHub が記録した commit_id で判定する。
+        copilot = self.bot(self.summarize(), "copilot-pull-request-reviewer[bot]")
+
+        self.assertEqual(copilot["commit_check"], {"result": "match", "basis": "review_commit_id"})
+        self.assertEqual(copilot["review_commit_check"], "match")
+        self.assertEqual(copilot["sha_check"], "not_stated")
+        self.assertEqual(copilot["review_commit_ids"], [HEAD])
+
+    def test_reports_no_match_from_an_old_review_commit_id(self):
+        bot = self.bot(self.summarize(), "reviewer-bot[bot]")
+
+        self.assertEqual(bot["commit_check"], {"result": "no_match", "basis": "review_commit_id"})
+
+    def test_reports_unknown_without_a_commit_id_or_sha(self):
+        bundle = copy.deepcopy(BUNDLE)
+        for r in bundle["reviews"]:
+            r.pop("commit_id")
+
+        bot = self.bot(self.summarize(bundle), "reviewer-bot[bot]")
+
+        self.assertEqual(bot["commit_check"], {"result": "unknown", "basis": "none"})
+        self.assertEqual(bot["review_commit_check"], "none")
+
+    def test_reads_the_reviewed_sha_from_an_html_comment_not_head(self):
+        # 同じ HTML コメントの head= は拾わず、reviewed= を読む。
+        summary = next(s for s in self.bot(self.summarize(), "pod-review[bot]")["summaries"] if s["id"] == 308)
+
+        self.assertEqual(summary["reviewed_sha"], HEAD)
+
+    def test_reads_a_backquoted_sha_after_the_label_before_later_commit_urls(self):
+        # 同じ行の後ろにある commit URL ではなく、ラベル直後のバッククォートの SHA。
+        summary = next(s for s in self.bot(self.summarize(), "pod-review[bot]")["summaries"] if s["id"] == 207)
+
+        self.assertEqual(summary["reviewed_sha"], "2" * 40)
+        self.assertFalse(summary["points_at_head"])
+
+    def test_an_in_place_summary_at_head_counts_even_if_the_review_is_older(self):
+        # formal review（207）は古い commit のまま、その場で編集された一般コメント（308）が HEAD を指す。
+        pod = self.bot(self.summarize(), "pod-review[bot]")
+
+        self.assertEqual(pod["review_commit_check"], "no_match")
+        self.assertEqual(pod["sha_check"], "match")
+        self.assertEqual(pod["commit_check"], {"result": "match", "basis": "summary_sha"})
 
     def test_matches_a_short_sha_by_prefix(self):
         bundle = copy.deepcopy(BUNDLE)
@@ -171,9 +216,16 @@ class SummarizeTests(unittest.TestCase):
 
         out = self.summarize(bundle, "--label", "Reviewed at (HEAD)")
 
+        self.assertEqual(out["re_review"]["labels"], ["Reviewed at (HEAD)"])
         self.assertEqual(self.bot(out, "other-bot[bot]")["sha_check"], "match")
-        # 既定のラベルで書かれた Greptile のサマリーからは取り出さない。
+        # 指定すると既定を置き換えるので、Greptile のラベルからは取り出さない。
         self.assertEqual(self.bot(out, "greptile-apps[bot]")["sha_check"], "not_stated")
+
+    def test_accepts_several_labels(self):
+        out = self.summarize(None, "--label", "Last reviewed commit", "--label", "Reviewed at")
+
+        self.assertEqual(out["re_review"]["labels"], ["Last reviewed commit", "Reviewed at"])
+        self.assertEqual(self.bot(out, "greptile-apps[bot]")["sha_check"], "match")
 
     def test_compares_activity_with_the_latest_detected_request(self):
         re_review = self.summarize()["re_review"]
