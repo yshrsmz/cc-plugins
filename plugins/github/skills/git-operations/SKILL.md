@@ -41,14 +41,16 @@ These are defaults. The project's instructions (AGENTS.md, CLAUDE.md, rule files
   - Scope is optional but recommended (e.g., `feat(auth): add login endpoint`)
   - Description should be concise and have no period at the end; in English, use the imperative mood and lowercase
 - For breaking changes, add `!` after type/scope (e.g., `feat(api)!: change response format`) or add `BREAKING CHANGE:` in the body
-- Pass multi-line commit messages through a quoted HEREDOC on stdin, so backticks in the message are not run as command substitution:
+- Write a multi-line commit message to a file as "Text passed to commands" in [runtime.md](../../references/runtime.md) describes (it can quote an Issue title or a review comment), and pass it with `git commit -F <file>`:
 
-```bash
-git commit -F - <<'EOF'
+```
 feat(auth): add OAuth2 login support
 
 <body>
-EOF
+```
+
+```bash
+git commit -F <scratchpad>/commit-message.txt
 ```
 
 - Add attribution lines (`Co-Authored-By:` and the like) only as the harness and the repository instruct
@@ -71,16 +73,17 @@ EOF
 - Use the PR description/body for details, not the title
 - Include a summary section with bullet points
 - Include a test plan section
-- Write the body to a file and pass it with `--body-file`. With `--body "$(...)"`, a failing command substitution leaves the body empty, and `gh` still succeeds:
+- Write the body to a file as "Text passed to commands" in [runtime.md](../../references/runtime.md) describes, and pass it with `--body-file`. With `--body "$(...)"`, a failing command substitution leaves the body empty, and `gh` still succeeds:
 
-```bash
-cat > <scratchpad>/pr-body.md <<'EOF'
+```
 ## Summary
 <1-3 bullet points>
 
 ## Test plan
 [Bulleted checklist of testing steps]
-EOF
+```
+
+```bash
 gh pr create --title "the pr title" --body-file <scratchpad>/pr-body.md
 ```
 
