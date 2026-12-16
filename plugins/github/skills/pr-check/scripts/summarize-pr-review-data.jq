@@ -14,6 +14,10 @@ def edit_delay:
 
 def has_body: (.body // "") != "";
 
+# 自分の pending review は本文があっても submitted_at が null で、他の人には見えない。
+# 集計にも再レビュー判定にも入れない。
+def submitted: .submitted_at != null and (.state // "") != "PENDING";
+
 # 削除されたアカウントのコメントは user が null になる。GitHub の画面と同じく ghost と呼ぶ。
 def login: .user.login // "ghost";
 
@@ -64,7 +68,7 @@ def looks_like_trigger:
    | sort_by(.created_at) | reverse) as $inline_items
 
 # --- レビューサマリー（本文のあるもの。レビュアーごとに最新の 1 件） ---
-| [.reviews[] | select(has_body)] as $reviews_all
+| [.reviews[] | select(submitted and has_body)] as $reviews_all
 | ($reviews_all
    | group_by(login)
    | map(sort_by(.submitted_at) | reverse | .[0])
@@ -126,7 +130,8 @@ def looks_like_trigger:
            review_commit_id: $commit_id,
            review_points_at_head: ($commit_id != null and $commit_id == $head),
            last_activity_at: $last,
-           after_request: (if $request.at == null then null else ($last | ts) > ($request.at | ts) end),
+           # 時刻の無いものは比べない。null を fromdateiso8601 に渡すと全体が落ちる。
+           after_request: (if $request.at == null or $last == null then null else ($last | ts) > ($request.at | ts) end),
            _reviewer: (.source == "review" and ($c | is_bot)),
            _marked: ($c.body | test("(?:" + $label_re + ")|<!--[^>]*?\\breviewed="))
          })

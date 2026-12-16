@@ -244,6 +244,27 @@ class SummarizeTests(unittest.TestCase):
         self.assertEqual(out["re_review"]["labels"], ["Last reviewed commit", "Reviewed at"])
         self.assertEqual(self.bot(out, "greptile-apps[bot]")["sha_check"], "match")
 
+    def test_leaves_out_pending_reviews(self):
+        # 自分の pending review は本文があっても submitted_at が null。再レビュー依頼（303）が
+        # あるときに時刻を比べると、null が fromdateiso8601 に渡って全体が落ちていた。
+        bundle = copy.deepcopy(BUNDLE)
+        bundle["reviews"] += [
+            {"id": 209, "submitted_at": None, "commit_id": HEAD, "user": {"login": "me", "type": "User"},
+             "state": "PENDING", "body": f"Last reviewed commit: [x](https://github.com/octo/widgets/commit/{HEAD})"},
+            {"id": 210, "submitted_at": "2026-01-01T20:00:00Z", "commit_id": HEAD,
+             "user": {"login": "draft-bot[bot]", "type": "Bot"}, "state": "PENDING", "body": "Draft summary."},
+        ]
+
+        out = self.summarize(bundle)
+
+        self.assertEqual(out["re_review"]["requested_at_source"], "detected")
+        self.assertEqual(out["reviews"]["count"], self.summarize()["reviews"]["count"])
+        self.assertNotIn("me", out["reviews"]["reviewers"])
+        self.assertNotIn("draft-bot[bot]", out["reviews"]["reviewers"])
+        authors = {b["author"] for b in out["re_review"]["bots"]}
+        self.assertNotIn("me", authors)
+        self.assertNotIn("draft-bot[bot]", authors)
+
     def test_compares_activity_with_the_latest_detected_request(self):
         re_review = self.summarize()["re_review"]
 
