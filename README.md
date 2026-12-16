@@ -165,8 +165,8 @@ Git/GitHub safety rules and PR review workflows.
 **Skills:**
 - `/git-operations` - すべての git 操作（commit, branch, rebase, push, PR 作成など）の安全ガイドライン
 - `/pr-review` - PR をレビューし、結果を GitHub にインラインコメントとして投稿する
-- `/pr-check` - PR のレビューコメントと CI ステータスを確認し、各指摘を個別コミット・push する
-- `/pr-reply` - pr-check の評価結果に基づき、各レビューコメントに返信してスレッドを解決する
+- `/pr-check` - PR のインラインコメント、レビューサマリー、ボットが一般コメントに書くサマリーと CI ステータスを確認し、各指摘を評価して直すものを個別のコミットで push する。push の後、直さなかったものも含めて各スレッドに対応結果を返信して resolve し、インラインのスレッドが無い指摘（サマリーや一般コメントにある指摘）には、まだ報告していない結果だけを PR コメントで返す。追う先の Issue や task を示せない見送りは、返信したうえで未解決のまま残し、最終報告に挙げる
+- `/pr-reply` - pr-check の評価結果に基づき、直さなかったものも含めて各レビューコメントに対応結果を返信してスレッドを resolve し、インラインのスレッドが無い指摘（サマリーや一般コメントにある指摘）には、まだ報告していない結果だけを PR コメントで返す。見送った指摘には追う先の Issue か task の URL を書き、URL を示せない見送りは返信だけして未解決のまま残す
 - `/issue-triage` - オープン issue を並列調査し、実現性（HIGH/MEDIUM/LOW）でグループ化した優先度表を作成する
 - `/release-notify` - リリース後、対応した issue にコメントしてユーザーに通知する
 - `/renovate-pr-review` - Renovate / Dependabot の依存更新 PR の changelog を並列調査し、破壊的変更への追随や関連ファイルの同期更新を行う
