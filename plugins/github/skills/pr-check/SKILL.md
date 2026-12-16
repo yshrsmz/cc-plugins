@@ -71,7 +71,7 @@ What gets filtered out: comments with a `minimized_reason` field (hidden by GitH
 
 ### Has the bot re-reviewed? Do not decide by `created_at` alone
 
-Many review bots do not post a new comment when they have nothing new to say; they edit their existing summary in place. Only `updated_at` changes, and the comment count stays the same. So never report "no response yet" just because no new comment appeared. Equally, do not conclude "responded" just because `updated_at` moved. Decide in this order, using `re_review.bots[]` (one entry per bot, or per author whose summary carries the label).
+Many review bots do not post a new comment when they have nothing new to say; they edit their existing summary in place. Only `updated_at` changes, and the comment count stays the same. So never report "no response yet" just because no new comment appeared. Equally, do not conclude "responded" just because `updated_at` moved. Decide in this order, using `re_review.bots[]`. It lists the authors that write review summaries: bots that submitted a formal review with a body, and authors whose summary carries a label or a `reviewed=` marker. Bots that only post notices (an agent's result report, linkbacks) are not listed. A bot that posts its summary as a general comment without either is not listed either; decide it by check 2 from its entries in `issue_comments` (`edited`, `edit_delay_seconds`) and `re_review.requested_at`.
 
 #### Check 1 (preferred): match the reviewed commit against the PR HEAD
 

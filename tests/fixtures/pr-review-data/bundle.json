@@ -169,6 +169,17 @@
       },
       "state": "COMMENTED",
       "body": "レビューした head: `2222222222222222222222222222222222222222`。前回の修正 https://github.com/octo/widgets/commit/abcdef1234567890abcdef1234567890abcdef12 は見ていません。"
+    },
+    {
+      "id": 208,
+      "submitted_at": "2026-01-01T19:00:00Z",
+      "commit_id": "abcdef1234567890abcdef1234567890abcdef12",
+      "user": {
+        "login": "pod-agent[bot]",
+        "type": "Bot"
+      },
+      "state": "COMMENTED",
+      "body": ""
     }
   ],
   "issue_comments": [
@@ -248,6 +259,17 @@
         "type": "Bot"
       },
       "body": "<!-- pod-review-summary head=3333333333333333333333333333333333333333 state=done reviewed=abcdef1234567890abcdef1234567890abcdef12 -->\n## Review summary\n- Latest: head `abcdef123456`"
+    },
+    {
+      "id": 309,
+      "html_url": "https://github.com/octo/widgets/pull/12#issuecomment-309",
+      "created_at": "2026-01-01T19:00:01Z",
+      "updated_at": "2026-01-01T19:00:01Z",
+      "user": {
+        "login": "pod-agent[bot]",
+        "type": "Bot"
+      },
+      "body": "<!-- pod-agent:comment run=microvm-1 kind=result part=1 -->\nFixed the null check and pushed."
     }
   ],
   "review_threads": [

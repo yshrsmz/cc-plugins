@@ -96,9 +96,9 @@ class SummarizeTests(unittest.TestCase):
     def test_lists_general_comments_with_a_body(self):
         issue = self.summarize()["issue_comments"]
 
-        self.assertEqual(issue["count"], 6)
+        self.assertEqual(issue["count"], 7)
         self.assertNotIn(305, [c["id"] for c in issue["items"]])
-        self.assertEqual(issue["authors"], ["greptile-apps[bot]", "linear[bot]", "me", "pod-review[bot]"])
+        self.assertEqual(issue["authors"], ["greptile-apps[bot]", "linear[bot]", "me", "pod-agent[bot]", "pod-review[bot]"])
         by_id = {c["id"]: c for c in issue["items"]}
         self.assertTrue(by_id[306]["by_viewer"])
         self.assertFalse(by_id[301]["by_viewer"])
@@ -121,6 +121,22 @@ class SummarizeTests(unittest.TestCase):
 
         self.assertEqual(summary["reviewed_sha"], HEAD)
         self.assertTrue(summary["points_at_head"])
+
+    def test_lists_only_authors_that_write_review_summaries(self):
+        # pod-agent の結果通知と本文の無いレビュー（スレッドへの返信）、linear の linkback は載せない。
+        # 人のレビュー（alice）も、ラベルを書かない限り載せない。
+        authors = {b["author"] for b in self.summarize()["re_review"]["bots"]}
+
+        self.assertEqual(authors, {"greptile-apps[bot]", "reviewer-bot[bot]",
+                                   "copilot-pull-request-reviewer[bot]", "pod-review[bot]"})
+
+    def test_lists_a_human_whose_summary_carries_the_label(self):
+        bundle = copy.deepcopy(BUNDLE)
+        bundle["reviews"][1]["body"] = f"Last reviewed commit: [x](https://github.com/octo/widgets/commit/{HEAD})"
+
+        alice = self.bot(self.summarize(bundle), "alice")
+
+        self.assertEqual(alice["sha_check"], "match")
 
     def test_uses_the_review_commit_id_when_the_body_has_no_sha(self):
         # Copilot は本文に SHA を書かない。GitHub が記録した commit_id で判定する。
@@ -218,8 +234,9 @@ class SummarizeTests(unittest.TestCase):
 
         self.assertEqual(out["re_review"]["labels"], ["Reviewed at (HEAD)"])
         self.assertEqual(self.bot(out, "other-bot[bot]")["sha_check"], "match")
-        # 指定すると既定を置き換えるので、Greptile のラベルからは取り出さない。
-        self.assertEqual(self.bot(out, "greptile-apps[bot]")["sha_check"], "not_stated")
+        # 指定すると既定を置き換える。Greptile のサマリーにはこのラベルが無く、formal review も
+        # 出していないので、サマリーを書く作者として載らない。
+        self.assertNotIn("greptile-apps[bot]", [b["author"] for b in out["re_review"]["bots"]])
 
     def test_accepts_several_labels(self):
         out = self.summarize(None, "--label", "Last reviewed commit", "--label", "Reviewed at")

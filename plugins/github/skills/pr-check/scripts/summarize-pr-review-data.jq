@@ -96,9 +96,15 @@ def looks_like_trigger:
 # --- ボットのサマリーと、レビューしたコミットの照合 ---
 # 材料は 2 つ。formal review の commit_id（GitHub がレビューの時点の commit を記録する。
 # 本文に SHA を書かない Copilot でも使える）と、サマリー本文に書かれた SHA。
+#
+# 載せるのは、レビューのサマリーを書く作者だけ。次のどちらかに当たる作者とする。
+#   - 本文のある formal review を出したボット（本文の無いレビューはスレッドへの返信で、
+#     pod-agent のような修正担当のボットも出す）
+#   - ラベルか `reviewed=` の印を含むサマリーを書いた作者
+# ボットであるだけでは載せない。結果通知や linkback を書くボットが紛れ込み、
+# 「再レビュー済みか」の判定対象を取り違えるため。
 | ([$issue_all[] | {source: "issue_comment", raw: .}]
    + [$reviews_all[] | {source: "review", raw: .}]
-   | map(select((.raw | is_bot) or (.raw.body | test("(?:" + $label_re + ")"))))
    | map(
        .raw as $c
        | ($c.body | reviewed_sha($label_re)) as $sha
@@ -120,9 +126,13 @@ def looks_like_trigger:
            review_commit_id: $commit_id,
            review_points_at_head: ($commit_id != null and $commit_id == $head),
            last_activity_at: $last,
-           after_request: (if $request.at == null then null else ($last | ts) > ($request.at | ts) end)
+           after_request: (if $request.at == null then null else ($last | ts) > ($request.at | ts) end),
+           _reviewer: (.source == "review" and ($c | is_bot)),
+           _marked: ($c.body | test("(?:" + $label_re + ")|<!--[^>]*?\\breviewed="))
          })
    | group_by(.author)
+   | map(select(any(.[]; ._reviewer or ._marked)))
+   | map(map(del(._reviewer, ._marked)))
    | map(
        (sort_by(.last_activity_at) | reverse) as $s
        | ([$s[] | .reviewed_sha | select(. != null)]) as $shas
