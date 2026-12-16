@@ -82,7 +82,7 @@ gh api repos/{owner}/{repo}/pulls/{PR_NUMBER}/comments --paginate --jq '
 
 ### Check for existing replies
 
-A comment with a non-null `in_reply_to_id` is a reply in the thread of that comment. If a thread already has a reply that reports the outcome of this evaluation (for example from an earlier run), do not reply to it again; mark it as already replied in the plan.
+A comment with a non-null `in_reply_to_id` is a reply in the thread of that comment. If a thread already has a reply that reports the outcome of this evaluation (for example from an earlier run), do not reply to it again; mark it as already replied in the plan. If that thread is still unresolved, resolve it without a new reply.
 
 ## 4. Map evaluation results to threads
 
@@ -96,8 +96,8 @@ For each comment evaluated in `pr-check`, match it to its corresponding review t
 | # | File | Line | Author | Decision | Commit | Action |
 |---|------|------|--------|----------|--------|--------|
 | 1 | path/to/file.kt | 42 | reviewer1 | FIX NOW | abc1234 | Reply + Resolve |
-| 2 | path/to/file.kt | 100 | reviewer1 | SKIP | - | Reply only |
-| 3 | path/to/other.kt | 15 | reviewer2 | DEFER (#123) | - | Reply only |
+| 2 | path/to/file.kt | 100 | reviewer1 | SKIP | - | Reply + Resolve |
+| 3 | path/to/other.kt | 15 | reviewer2 | DEFER (#123) | - | Reply + Resolve |
 | 4 | (summary) reviewer-bot: "Heading" | - | reviewer-bot | SKIP | - | PR comment |
 ```
 
@@ -105,7 +105,7 @@ For each comment evaluated in `pr-check`, match it to its corresponding review t
 
 - [ ] All FIX NOW comments are mapped to a commit hash
 - [ ] All threads have valid thread IDs for resolve operations
-- [ ] Already-resolved threads and threads that already have a reply are identified (will be skipped)
+- [ ] Already-resolved threads are identified (will be skipped), and threads that already have a reply are identified (no new reply; resolve only if still unresolved)
 - [ ] Every DEFER item has an Issue or task URL, or is listed as deferred without an Issue for the summary
 - [ ] Comment count matches the pr-check evaluation count
 
@@ -115,7 +115,9 @@ For each comment evaluated in `pr-check`, match it to its corresponding review t
 
 Process each comment one at a time based on its decision.
 
-### a. FIX NOW — Reply and resolve:
+Every evaluated thread gets a reply that states the decision, and is then resolved, whether or not it was fixed. The reply carries the reasoning, so a reviewer who disagrees can still answer in the thread or reopen it.
+
+### a. FIX NOW — Reply:
 
 ```bash
 gh api repos/{owner}/{repo}/pulls/{PR_NUMBER}/comments/{comment_id}/replies \
@@ -124,7 +126,23 @@ gh api repos/{owner}/{repo}/pulls/{PR_NUMBER}/comments/{comment_id}/replies \
 {1-line summary of what was fixed}'
 ```
 
-Then resolve the thread:
+### b. SKIP — Reply with reason:
+
+```bash
+gh api repos/{owner}/{repo}/pulls/{PR_NUMBER}/comments/{comment_id}/replies \
+  -f body='Skipped: {reason why this was skipped}'
+```
+
+### c. DEFER — Reply with reason and tracking URL:
+
+```bash
+gh api repos/{owner}/{repo}/pulls/{PR_NUMBER}/comments/{comment_id}/replies \
+  -f body='Deferred: {reason}. Tracked in {Issue or task URL}.'
+```
+
+If the finding has no Issue or task URL (one could not be created, or creating one needed a judgment call), write the reason without the "Tracked in" sentence and list the finding under "Deferred without an Issue" in the summary.
+
+### d. Resolve the thread (after a, b, or c):
 
 ```bash
 gh api graphql -f query='
@@ -136,23 +154,7 @@ gh api graphql -f query='
 ' -f threadId='{thread_node_id}'
 ```
 
-### b. SKIP — Reply with reason (do NOT resolve):
-
-```bash
-gh api repos/{owner}/{repo}/pulls/{PR_NUMBER}/comments/{comment_id}/replies \
-  -f body='Skipped: {reason why this was skipped}'
-```
-
-### c. DEFER — Reply with reason (do NOT resolve):
-
-```bash
-gh api repos/{owner}/{repo}/pulls/{PR_NUMBER}/comments/{comment_id}/replies \
-  -f body='Deferred: {reason}. Tracked in {Issue or task URL}.'
-```
-
-If the finding has no Issue or task URL (one could not be created, or creating one needed a judgment call), write the reason without the "Tracked in" sentence and list the finding under "Deferred without an Issue" in the summary.
-
-### d. Findings that appear only in a summary — one PR comment:
+### e. Findings that appear only in a summary — one PR comment:
 
 Summaries have no reply thread and cannot be resolved, so report the outcome of every summary-only finding in a single PR comment, including the ones that were not fixed. For each finding, name the summary (reviewer and heading) and write what the rules below prescribe for its decision. Skip this when there are no summary-only findings.
 
@@ -163,10 +165,11 @@ gh pr comment {PR_NUMBER} --body-file <file containing the comment>
 ### Rules:
 
 - **FIX NOW**: Reply with commit hash and fix summary, then resolve the thread
-- **SKIP**: Reply with skip reason. Do NOT resolve — leave for reviewer to close
-- **DEFER**: Reply with defer reason and the URL of the Issue or task that tracks it. Do NOT resolve — leave for reviewer to close. Never reply only "will fix in a separate PR"
-- **Already resolved or already replied**: Skip entirely (note in summary)
-- **Execution order**: Process one comment at a time (reply first, then resolve if FIX NOW)
+- **SKIP**: Reply with skip reason, then resolve the thread
+- **DEFER**: Reply with defer reason and the URL of the Issue or task that tracks it, then resolve the thread. Never reply only "will fix in a separate PR"
+- **Already resolved**: Skip entirely (note in summary)
+- **Already replied**: Do not reply again; resolve the thread if it is still unresolved (note in summary)
+- **Execution order**: Process one comment at a time (reply first, then resolve)
 - **Error handling**: Report failures but continue with remaining comments
 
 ## 6. Summary
@@ -176,9 +179,9 @@ After all operations complete, present a summary:
 ```
 ## Reply & Resolve Summary
 
-- Replied and resolved: X comments (FIX NOW)
-- Replied (not resolved): Y comments (SKIP/DEFER)
-- Already resolved or replied: Z comments (skipped)
+- Replied and resolved: X comments (FIX NOW: A, SKIP: B, DEFER: C)
+- Already replied, resolved without a new reply: Y comments
+- Already resolved: Z comments (skipped)
 - Summary-only findings reported in a PR comment: V findings
 - Failed: W comments (list details if any)
 
