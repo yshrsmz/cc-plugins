@@ -41,7 +41,7 @@ These are defaults. The project's instructions (AGENTS.md, CLAUDE.md, rule files
   - Scope is optional but recommended (e.g., `feat(auth): add login endpoint`)
   - Description should be concise and have no period at the end; in English, use the imperative mood and lowercase
 - For breaking changes, add `!` after type/scope (e.g., `feat(api)!: change response format`) or add `BREAKING CHANGE:` in the body
-- Write a multi-line commit message to a file as "Text passed to commands" in [runtime.md](../../references/runtime.md) describes (it can quote an Issue title or a review comment), and pass it with `git commit -F <file>`:
+- Write a commit message to a file as "Text passed to commands" in [runtime.md](../../references/runtime.md) describes, and pass it with `git commit -F <file>`, when it is multi-line or contains text you did not write, even on one line (an Issue title, a review comment). A one-line message you wrote yourself can use `git commit -m "<message>"`:
 
 ```
 feat(auth): add OAuth2 login support
@@ -69,7 +69,7 @@ git commit -F <scratchpad>/commit-message.txt
 
 ## Pull Request Rules
 
-- Keep the PR title short (under 70 characters)
+- Keep the PR title short (under 70 characters). If it contains text you did not write (an Issue title), pass it as "Text passed to commands" in [runtime.md](../../references/runtime.md) describes
 - Use the PR description/body for details, not the title
 - Include a summary section with bullet points
 - Include a test plan section
