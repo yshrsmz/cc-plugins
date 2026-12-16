@@ -160,7 +160,7 @@ Reviews from `pulls/{N}/reviews` have no `updated_at`, only `submitted_at`. Dete
 
 ### Check for existing replies (avoid duplicate replies)
 
-`in_reply_to_id` tells which inline comments are replies in a thread. A comment whose `InReplyTo` in the inline output above is not `-` is a reply to an existing comment. Before step 7, check which threads already have a reply so you do not reply to the same thread twice:
+`in_reply_to_id` tells which inline comments are replies in a thread. A comment whose `InReplyTo` in the inline output above is not `-` is a reply to an existing comment. Before step 7, check which threads already have a reply that reports the outcome of this evaluation (the same decision, with its fix commit, reason, or tracking URL), so you do not report the same outcome twice. Any other reply, such as a reviewer's follow-up question or an earlier acknowledgment, does not count; those threads still get the outcome reply:
 
 ```bash
 gh api repos/{owner}/{repo}/pulls/{PR_NUMBER}/comments --paginate --jq '
@@ -215,7 +215,7 @@ gh api repos/{owner}/{repo}/pulls/{PR_NUMBER}/comments --paginate --jq '
 
 ### Count the findings listed in summaries
 
-Read every review summary and every issue comment classified as review feedback, and count the individual findings listed in them; one heading or one bullet is one finding. Some findings never become inline comments and appear only in a summary (some review bots list their low-severity findings only in the summary, and Greptile and others list findings there too). A summary that only gives an overview or describes the change counts as 0.
+Read every review summary and every issue comment classified as review feedback, whether a bot or a human wrote it, and count the individual findings listed in them; one heading or one bullet is one finding. Some findings never become inline comments and appear only in a summary (some review bots list their low-severity findings only in the summary, and Greptile and others list findings there too). A summary that only gives an overview or describes the change counts as 0.
 
 - When the same finding also exists as an inline comment, evaluate it through the inline comment and record it as "duplicate of an inline comment" in the summary breakdown instead of dropping it silently.
 - When a summary states its own count (for example "Low-severity findings (3)"), compare it with your count. If they differ, reread the summary for a finding you missed.
@@ -498,15 +498,11 @@ After the push, report the outcome of every finding evaluated in step 3 back on 
 
 ### Inline comment threads
 
-Reply to each evaluated inline comment thread with its decision and then resolve it by following steps 3–6 of the [pr-reply skill](../pr-reply/SKILL.md), using the evaluation from step 3 of this run. Threads you decided not to fix (SKIP, and DEFER with the URL of the Issue or task that tracks it) are resolved too, after a reply that gives the reason. A DEFER without such a URL (step 3, rule 4) gets a reply with the reason but stays unresolved, and goes into the step 8 report. Do not reply again to threads that already have a reply from the earlier "Check for existing replies"; resolve them if they are still unresolved, except a DEFER without a tracking URL.
+Reply to each evaluated inline comment thread with its decision and then resolve it by following steps 3–6 of the [pr-reply skill](../pr-reply/SKILL.md), using the evaluation from step 3 of this run. Threads you decided not to fix (SKIP, and DEFER with the URL of the Issue or task that tracks it) are resolved too, after a reply that gives the reason. A DEFER without such a URL (step 3, rule 4) gets a reply with the reason but stays unresolved, and goes into the step 8 report. Do not reply again to threads that already have a reply reporting this evaluation's outcome (see "Check for existing replies"); resolve them if they are still unresolved, except a DEFER without a tracking URL. A thread whose only replies are questions or acknowledgments still gets the outcome reply.
 
-### Findings that appear only in a summary
+### Findings without an inline thread
 
-Review summaries and general comments have no reply thread and cannot be resolved. Report the outcome of every finding that appears only in a summary (counted in step 2.5) in **a single PR comment**, including the ones you did not fix; omit the comment only when there are no such findings. For each finding, name the summary it came from (reviewer and heading) and write what the pr-reply skill's rules prescribe for its decision. Confirm the comment body with the question tool before posting, together with the thread replies.
-
-```bash
-gh pr comment {PR_NUMBER} --body-file <file containing the comment>
-```
+Review summaries and general comments have no reply thread and cannot be resolved. Report the outcome of every finding that appears only in a summary or a general comment (counted in step 2.5), including the ones you did not fix, in **a single PR comment** by following step 5e of the [pr-reply skill](../pr-reply/SKILL.md). That step checks the PR for outcomes already reported, so rerunning pr-check, or running pr-reply after it, does not post them again. Confirm the comment body with the question tool before posting, together with the thread replies.
 
 ## 8. Final report
 
