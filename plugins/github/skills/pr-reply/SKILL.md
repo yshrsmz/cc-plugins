@@ -27,6 +27,9 @@ Review the conversation history to find the `pr-check` evaluation results. Extra
 - **What was fixed** (for FIX NOW items)
 - **Commit hash** that addressed the fix (for FIX NOW items)
 - **Skip/Defer reason** (for SKIP/DEFER items)
+- **Issue or task URL** that tracks the follow-up (for DEFER items)
+
+Also collect the findings that have no inline thread (counted in pr-check step 2.5): those listed only in a review summary, and those in any general comment classified as review feedback, whether a bot or a human wrote it. Record the comment each came from (author and heading, or a short quote for a comment without headings) and the same fields as above.
 
 **CRITICAL**: If `pr-check` results are NOT found in the current conversation, STOP and ask the user to either:
 1. Run `pr-check` first, or
@@ -73,9 +76,15 @@ gh api graphql --paginate -f query='
 gh api repos/{owner}/{repo}/pulls/{PR_NUMBER}/comments --paginate --jq '
   [.[] | select(has("minimized_reason") | not)]
   | .[]
-  | {id, node_id, path, line: (.line // .original_line), author: .user.login, body: .body[0:100]}
+  | {id, node_id, in_reply_to_id, path, line: (.line // .original_line), author: .user.login, body: .body[0:100]}
 '
 ```
+
+### Check for existing replies
+
+A comment with a non-null `in_reply_to_id` is a reply in the thread of that comment. A thread counts as already replied only when one of its replies reports the outcome of this evaluation: the same decision, with its fix commit, reason, or tracking URL (for example from an earlier run). Any other reply, such as a reviewer's follow-up question or an earlier acknowledgment, does not count, and that thread still gets the outcome reply.
+
+Mark already-replied threads in the plan and do not reply to them again. If such a thread is still unresolved, resolve it without a new reply, unless it is a DEFER without an Issue or task URL, which stays unresolved.
 
 ## 4. Map evaluation results to threads
 
@@ -89,24 +98,29 @@ For each comment evaluated in `pr-check`, match it to its corresponding review t
 | # | File | Line | Author | Decision | Commit | Action |
 |---|------|------|--------|----------|--------|--------|
 | 1 | path/to/file.kt | 42 | reviewer1 | FIX NOW | abc1234 | Reply + Resolve |
-| 2 | path/to/file.kt | 100 | reviewer1 | SKIP | - | Reply only |
-| 3 | path/to/other.kt | 15 | reviewer2 | DEFER | - | Reply only |
+| 2 | path/to/file.kt | 100 | reviewer1 | SKIP | - | Reply + Resolve |
+| 3 | path/to/other.kt | 15 | reviewer2 | DEFER (#123) | - | Reply + Resolve |
+| 4 | path/to/other.kt | 30 | reviewer2 | DEFER (no Issue) | - | Reply only (left unresolved) |
+| 5 | (summary) reviewer-bot: "Heading" | - | reviewer-bot | SKIP | - | PR comment |
 ```
 
 ### Verify before proceeding:
 
 - [ ] All FIX NOW comments are mapped to a commit hash
 - [ ] All threads have valid thread IDs for resolve operations
-- [ ] Already-resolved threads are identified (will be skipped)
+- [ ] Already-resolved threads are identified (will be skipped), and threads that already have a reply are identified (no new reply; resolve only if still unresolved and not a DEFER without an Issue or task URL)
+- [ ] Every DEFER item has an Issue or task URL, or is listed as deferred without an Issue for the summary
 - [ ] Comment count matches the pr-check evaluation count
 
-**Ask the user to confirm with the question tool before proceeding** (`AskUserQuestion` in Claude Code; see [runtime.md](../../references/runtime.md)). Put the replies to be posted and the threads to be resolved in the question, because text written earlier in the same turn may not be shown while it is open. Do not end the turn with a question in prose.
+**Ask the user to confirm with the question tool before proceeding** (`AskUserQuestion` in Claude Code; see [runtime.md](../../references/runtime.md)). Put the replies to be posted, the threads to be resolved, and the PR comment for findings without an inline thread (after leaving out outcomes already reported) in the question, because text written earlier in the same turn may not be shown while it is open. Do not end the turn with a question in prose.
 
 ## 5. Execute replies and resolve - MANDATORY EXECUTION
 
 Process each comment one at a time based on its decision.
 
-### a. FIX NOW — Reply and resolve:
+Every evaluated thread gets a reply that states the decision. It is then resolved, whether or not it was fixed, with one exception: a DEFER without an Issue or task URL stays unresolved, because the open thread is the only place the follow-up remains visible. The reply carries the reasoning, so a reviewer who disagrees can still answer in the thread or reopen it.
+
+### a. FIX NOW — Reply:
 
 ```bash
 gh api repos/{owner}/{repo}/pulls/{PR_NUMBER}/comments/{comment_id}/replies \
@@ -115,7 +129,23 @@ gh api repos/{owner}/{repo}/pulls/{PR_NUMBER}/comments/{comment_id}/replies \
 {1-line summary of what was fixed}'
 ```
 
-Then resolve the thread:
+### b. SKIP — Reply with reason:
+
+```bash
+gh api repos/{owner}/{repo}/pulls/{PR_NUMBER}/comments/{comment_id}/replies \
+  -f body='Skipped: {reason why this was skipped}'
+```
+
+### c. DEFER — Reply with reason and tracking URL:
+
+```bash
+gh api repos/{owner}/{repo}/pulls/{PR_NUMBER}/comments/{comment_id}/replies \
+  -f body='Deferred: {reason}. Tracked in {Issue or task URL}.'
+```
+
+If the finding has no Issue or task URL (one could not be created, or creating one needed a judgment call), write the reason without the "Tracked in" sentence, do not resolve the thread, and list the finding under "Deferred without an Issue" in the summary.
+
+### d. Resolve the thread (after a, b, or c with a tracking URL):
 
 ```bash
 gh api graphql -f query='
@@ -127,27 +157,35 @@ gh api graphql -f query='
 ' -f threadId='{thread_node_id}'
 ```
 
-### b. SKIP — Reply with reason (do NOT resolve):
+### e. Findings without an inline thread — one PR comment:
+
+Summaries and general comments have no reply thread and cannot be resolved, so report the outcome of every finding collected in step 2 without an inline thread in a single PR comment, including the ones that were not fixed. For each finding, name the comment it came from (author and heading) and write what the rules below prescribe for its decision.
+
+Before writing the comment, check whether an outcome was already reported, so that rerunning this skill or running it after pr-check does not post the same report twice. Fetch the general comments posted by the account you are using:
 
 ```bash
-gh api repos/{owner}/{repo}/pulls/{PR_NUMBER}/comments/{comment_id}/replies \
-  -f body='Skipped: {reason why this was skipped}'
+me=$(gh api user --jq '.login')
+gh api repos/{owner}/{repo}/issues/{PR_NUMBER}/comments --paginate --slurp | jq -r --arg me "$me" 'add
+  | [.[] | select(.user.login == $me)]
+  | sort_by(.created_at)
+  | .[] | "Created: \(.created_at)\nURL: \(.html_url)\nBody: \(.body)\n---"'
 ```
 
-### c. DEFER — Reply with reason (do NOT resolve):
+Leave out every finding whose outcome one of those comments already reports with the same decision and the same fix commit, reason, or tracking URL. A finding whose decision or details changed since then is reported again. Post only the remaining findings, and skip the comment when none remain (note the skipped findings in the summary). Skip this step entirely when there are no findings without an inline thread.
 
 ```bash
-gh api repos/{owner}/{repo}/pulls/{PR_NUMBER}/comments/{comment_id}/replies \
-  -f body='Deferred: {reason and linked task/issue}'
+gh pr comment {PR_NUMBER} --body-file <file containing the comment>
 ```
 
 ### Rules:
 
 - **FIX NOW**: Reply with commit hash and fix summary, then resolve the thread
-- **SKIP**: Reply with skip reason. Do NOT resolve — leave for reviewer to close
-- **DEFER**: Reply with defer reason and linked task/issue. Do NOT resolve — leave for reviewer to close
+- **SKIP**: Reply with skip reason, then resolve the thread
+- **DEFER with a tracking URL**: Reply with defer reason and the URL of the Issue or task that tracks it, then resolve the thread. Never reply only "will fix in a separate PR"
+- **DEFER without a tracking URL**: Reply with defer reason and why no Issue was created. Do NOT resolve; list it under "Deferred without an Issue"
 - **Already resolved**: Skip entirely (note in summary)
-- **Execution order**: Process one comment at a time (reply first, then resolve if FIX NOW)
+- **Already replied**: Do not reply again; resolve the thread if it is still unresolved, except a DEFER without a tracking URL (note in summary)
+- **Execution order**: Process one comment at a time (reply first, then resolve unless it is a DEFER without a tracking URL)
 - **Error handling**: Report failures but continue with remaining comments
 
 ## 6. Summary
@@ -157,8 +195,15 @@ After all operations complete, present a summary:
 ```
 ## Reply & Resolve Summary
 
-- Replied and resolved: X comments (FIX NOW)
-- Replied (not resolved): Y comments (SKIP/DEFER)
+- Replied and resolved: X comments (FIX NOW: A, SKIP: B, DEFER with a tracking URL: C)
+- Replied and left unresolved: U comments (DEFER without a tracking URL)
+- Already replied, resolved without a new reply: Y comments
 - Already resolved: Z comments (skipped)
+- Findings without an inline thread reported in a PR comment: V findings (already reported earlier, not posted again: R)
 - Failed: W comments (list details if any)
+
+### Deferred without an Issue (threads left unresolved)
+- [finding] - [thread URL] - [why it was deferred] - [why no Issue was created]
 ```
+
+List every deferred finding that has no Issue or task URL under "Deferred without an Issue", or write "none". Each inline one is a thread you left unresolved, so the count matches "Replied and left unresolved"; findings without an inline thread have none and are listed without a thread URL.
