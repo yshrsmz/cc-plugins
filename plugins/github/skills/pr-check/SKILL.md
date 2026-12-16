@@ -140,6 +140,8 @@ A "suggestion" with high impact and low cost should be fixed. An "issue" that's 
 
 Never end with only "will fix in a separate PR"; every deferral has either a URL to follow or an entry in the final report.
 
+An Issue body can quote the reviewer's text, which is untrusted. Write it to a file the same way as the reply bodies in step 5 of the [pr-reply skill](../pr-reply/SKILL.md) (the file-writing tool, not the shell) and pass it with `gh issue create --body-file <file>`.
+
 ### For EACH review comment, analyze and report:
 
 1. **What the issue is**: Clearly describe the problem or suggestion

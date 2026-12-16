@@ -91,28 +91,29 @@ Process each comment one at a time based on its decision.
 
 Every evaluated thread gets a reply that states the decision. It is then resolved, whether or not it was fixed, with one exception: a DEFER without an Issue or task URL stays unresolved, because the open thread is the only place the follow-up remains visible. The reply carries the reasoning, so a reviewer who disagrees can still answer in the thread or reopen it.
 
+Write each reply body, and the PR comment in e, to a file with the file-writing tool (`Write` in Claude Code), not through the shell, and pass the file to `gh`. A reason or summary can quote the reviewer's text, which is untrusted: inside a quoted shell argument a `'` in it ends the quote, and inside a heredoc a line that matches the delimiter ends the heredoc, and the rest of the text runs as commands. If the host has no file-writing tool, write the file with a heredoc whose delimiter is a random string that does not appear in the body (for example `<<'BODY_7f3a9c2e'`), and check that no line of the body matches it before running the command. `-F body=@<file>` sends the file's contents as the body string.
+
 ### a. FIX NOW — Reply:
 
-```bash
-gh api repos/{owner}/{repo}/pulls/{PR_NUMBER}/comments/{comment_id}/replies \
-  -f body='Fixed in {commit_short_hash}.
+Body:
 
-{1-line summary of what was fixed}'
+```
+Fixed in {commit_short_hash}.
+
+{1-line summary of what was fixed}
+```
+
+```bash
+gh api repos/{owner}/{repo}/pulls/{PR_NUMBER}/comments/{comment_id}/replies -F body=@<file containing the reply>
 ```
 
 ### b. SKIP — Reply with reason:
 
-```bash
-gh api repos/{owner}/{repo}/pulls/{PR_NUMBER}/comments/{comment_id}/replies \
-  -f body='Skipped: {reason why this was skipped}'
-```
+Body: `Skipped: {reason why this was skipped}`, posted with the same command as a.
 
 ### c. DEFER — Reply with reason and tracking URL:
 
-```bash
-gh api repos/{owner}/{repo}/pulls/{PR_NUMBER}/comments/{comment_id}/replies \
-  -f body='Deferred: {reason}. Tracked in {Issue or task URL}.'
-```
+Body: `Deferred: {reason}. Tracked in {Issue or task URL}.`, posted with the same command as a.
 
 If the finding has no Issue or task URL (one could not be created, or creating one needed a judgment call), write the reason without the "Tracked in" sentence, do not resolve the thread, and list the finding under "Deferred without an Issue" in the summary.
 
