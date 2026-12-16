@@ -91,7 +91,7 @@ Process each comment one at a time based on its decision.
 
 Every evaluated thread gets a reply that states the decision. It is then resolved, whether or not it was fixed, with one exception: a DEFER without an Issue or task URL stays unresolved, because the open thread is the only place the follow-up remains visible. The reply carries the reasoning, so a reviewer who disagrees can still answer in the thread or reopen it.
 
-Write each reply body, and the PR comment in e, to a file with the file-writing tool (`Write` in Claude Code), not through the shell, and pass the file to `gh`. A reason or summary can quote the reviewer's text, which is untrusted: inside a quoted shell argument a `'` in it ends the quote, and inside a heredoc a line that matches the delimiter ends the heredoc, and the rest of the text runs as commands. If the host has no file-writing tool, write the file with a heredoc whose delimiter is a random string that does not appear in the body (for example `<<'BODY_7f3a9c2e'`), and check that no line of the body matches it before running the command. `-F body=@<file>` sends the file's contents as the body string.
+A reason or summary can quote the reviewer's text, so write each reply body, and the PR comment in e, to a file as "Text passed to commands" in [runtime.md](../../references/runtime.md) describes, and pass the file to `gh`.
 
 ### a. FIX NOW — Reply:
 

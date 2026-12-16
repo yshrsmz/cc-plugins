@@ -35,7 +35,7 @@ Post comments on GitHub issues that were addressed in a release.
    Please try <version> and let us know if the issue persists.
    ```
 
-4. **Post comments** — Use `gh issue comment <number> --body "<message>"` for each.
+4. **Post comments** — Write each message to a file as "Text passed to commands" in [runtime.md](../../references/runtime.md) describes (it can quote changelog entries and Issue titles), and post it with `gh issue comment <number> --body-file <file>`.
 
 5. **Report** — Summarize what was posted.
 

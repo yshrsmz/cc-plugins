@@ -8,6 +8,14 @@ Read this file before executing the skill. The workflow, review criteria, output
 - Codex: use the available subagent, question, file, and shell tools for those operations. Read arguments from the user's skill invocation; `$ARGUMENTS` is not a shell environment variable. If a question tool is unavailable, ask in chat and wait for the answer before taking an action that needs it. Never treat a displayed option as approval.
 - Invoke skills with `/github:<skill-name>` in Claude Code; in Codex select the installed skill from the skill picker or name it explicitly in the request.
 
+## Text passed to commands
+
+Commit messages with a body, PR and Issue bodies, review replies, comments, and JSON request bodies can contain text you did not write (review comments, Issue titles, changelog entries, code from a diff), which is untrusted. Never put such a body on the command line:
+
+- Write it to a file with the file-writing tool (`Write` in Claude Code), not through the shell, and pass the file: `git commit -F <file>`, `gh pr create --body-file <file>`, `gh issue create --body-file <file>`, `gh pr comment --body-file <file>`, `gh issue comment --body-file <file>`, `gh api ... -F body=@<file>` (sends the file's contents as the string), or `gh api ... --input <file>` (the whole JSON request body).
+- The reason: inside a quoted shell argument, a `'` or `"` in the text ends the quote; inside a heredoc, a line that matches the delimiter ends the heredoc. Either way the rest of the text runs as commands.
+- If the host has no file-writing tool, write the file with a heredoc whose delimiter is a random string that does not appear in the text (for example `<<'BODY_7f3a9c2e'`), and check that no line of the text matches it before running the command.
+
 ## Subagents
 
 - Claude Code: the plugin registers the named agents from `../agents/`. Use the namespaced `subagent_type` given in the skill.
