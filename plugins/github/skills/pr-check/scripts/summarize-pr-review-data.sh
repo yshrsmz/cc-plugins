@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# fetch-pr-review-data.sh の出力を stdin から読み、件数・レビュアー・編集状態・スレッドと
-# 既存の返信・ボットの再レビュー判定の材料を JSON で標準出力に出す。GitHub には問い合わせない。
+# fetch-pr-review-data.sh の出力を stdin から読み、PR の状態・CI の結果・件数・レビュアー・編集状態・
+# スレッドと既存の返信・ボットの再レビュー判定の材料を JSON で標準出力に出す。GitHub には問い合わせない。
 #
 # 実行:
 #   bash fetch-pr-review-data.sh <owner> <repo> <pr-number> | bash summarize-pr-review-data.sh [options]

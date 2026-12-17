@@ -45,6 +45,25 @@ def looks_like_trigger:
   (.body // "" | gsub("^\\s+|\\s+$"; "")) as $b
   | ($b | test("\n") | not) and ($b | test("^[@/][A-Za-z0-9]"));
 
+# 1 行目がトリガーコマンドの形で、2 行目以降にも本文があるコメント。
+# `/agent run /pr-check` の後に人が方針を書いたものなど。方針として読むかはモデルが決める。
+def trigger_with_text:
+  (.body // "" | gsub("^\\s+|\\s+$"; "")) as $b
+  | ($b | test("\n")) and ($b | test("^[@/][A-Za-z0-9]"));
+
+# CI の結果を 5 つの区分にまとめる。
+#   pending … 完了していない（check run の status が completed 以外、commit status の pending）
+#   pass    … success、neutral
+#   skipping… skipped
+#   cancel  … cancelled
+#   fail    … それ以外の結論（failure、timed_out、action_required、startup_failure、stale、error）
+def ci_bucket($status; $conclusion):
+  if $status != "completed" then "pending"
+  elif $conclusion == "success" or $conclusion == "neutral" then "pass"
+  elif $conclusion == "skipped" then "skipping"
+  elif $conclusion == "cancelled" then "cancel"
+  else "fail" end;
+
 (.pr.head_sha // "") as $head
 | if $head == "" then error("pr.head_sha is empty; cannot match reviewed commits against HEAD") else . end
 | .viewer as $viewer
@@ -59,6 +78,8 @@ def looks_like_trigger:
        edit_delay_seconds: edit_delay,
        path,
        line: (.line // .original_line),
+       commit_id,
+       original_commit_id,
        author: login,
        author_type: .user.type,
        in_reply_to_id,
@@ -67,13 +88,16 @@ def looks_like_trigger:
      })
    | sort_by(.created_at) | reverse) as $inline_items
 
-# --- レビューサマリー（本文のあるもの。レビュアーごとに最新の 1 件） ---
+# --- レビューサマリー（本文のあるもの。レビュアーごとに最新の 1 件と、それより前のもの） ---
+# 最新のサマリーが「投稿済みの指摘と同じなので再掲を省いた」として詳細を載せないことがある。
+# そのときに同じレビュアーの以前のサマリーから補えるよう、古いものも earlier に残す。
 | [.reviews[] | select(submitted and has_body)] as $reviews_all
 | ($reviews_all
    | group_by(login)
-   | map(sort_by(.submitted_at) | reverse | .[0])
-   | map({id, submitted_at, author: login, author_type: .user.type, state, body})
-   | sort_by(.submitted_at) | reverse) as $review_items
+   | map(sort_by(.submitted_at) | reverse
+         | map({id, submitted_at, author: login, author_type: .user.type, state, commit_id, body}))) as $reviews_by_author
+| ([$reviews_by_author[] | .[0]] | sort_by(.submitted_at) | reverse) as $review_items
+| ([$reviews_by_author[] | .[1:][]] | sort_by(.submitted_at) | reverse) as $review_earlier
 
 # --- 一般コメント（本文のあるもの） ---
 | [.issue_comments[] | select(has_body)] as $issue_all
@@ -86,6 +110,7 @@ def looks_like_trigger:
        author_type: .user.type,
        by_viewer: (login == $viewer),
        looks_like_trigger: looks_like_trigger,
+       trigger_with_text: trigger_with_text,
        url: .html_url,
        body
      })
@@ -167,11 +192,46 @@ def looks_like_trigger:
            summaries: [$s[] | del(.author)]
          })) as $bots
 
+# --- CI（head の check run と commit status） ---
+| ([.check_runs[] | {
+      name,
+      kind: "check_run",
+      id,
+      app: (.app.slug // null),
+      status,
+      conclusion,
+      result: ci_bucket(.status; .conclusion),
+      url: (.details_url // .html_url),
+      started_at,
+      completed_at
+    }]
+   + [.statuses[] | {
+      name: .context,
+      kind: "status",
+      id,
+      app: null,
+      status: (if .state == "pending" then "pending" else "completed" end),
+      conclusion: (if .state == "pending" then null else .state end),
+      result: ci_bucket(if .state == "pending" then "pending" else "completed" end; .state),
+      url: .target_url,
+      started_at: .created_at,
+      completed_at: (if .state == "pending" then null else .updated_at end)
+    }]
+   # 失敗を先に並べる。同じ区分の中は名前順。
+   | sort_by(({fail: 0, cancel: 1, pending: 2, skipping: 3, pass: 4}[.result]), .name)) as $ci_items
+
 | {
     pr: .pr,
     viewer: $viewer,
+    ci: {
+      head_sha: $head,
+      count: ($ci_items | length),
+      by_result: ([$ci_items[] | .result] | tally),
+      items: $ci_items
+    },
     inline_comments: {
       count: ($inline | length),
+      root_count: ([$inline[] | select(.in_reply_to_id == null)] | length),
       reviewers: ([$inline[] | login] | unique),
       by_reviewer: ([$inline[] | login] | tally),
       github_actions_count: ([$inline_items[] | select(.via_github_actions)] | length),
@@ -182,7 +242,8 @@ def looks_like_trigger:
     reviews: {
       count: ($review_items | length),
       reviewers: ([$reviews_all[] | login] | unique),
-      items: $review_items
+      items: $review_items,
+      earlier: $review_earlier
     },
     issue_comments: {
       count: ($issue_items | length),
