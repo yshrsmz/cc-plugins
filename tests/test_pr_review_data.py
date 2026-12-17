@@ -92,11 +92,34 @@ class SummarizeTests(unittest.TestCase):
         self.assertEqual(reviews["reviewers"], ["alice", "copilot-pull-request-reviewer[bot]", "peer-review[bot]", "reviewer-bot[bot]"])
         # 本文の無い 203（APPROVED）と null の 205 は数えず、alice は 202 が最新。
         self.assertEqual([r["id"] for r in reviews["items"]], [207, 206, 202, 204])
+        self.assertEqual(reviews["items"][0]["commit_id"], "2" * 40)
+
+    def test_keeps_earlier_summaries_of_each_reviewer(self):
+        # 最新のサマリーが再掲を省いたときに補えるよう、古いサマリーも本文ごと残す。件数には入れない。
+        reviews = self.summarize()["reviews"]
+
+        self.assertEqual([(r["id"], r["author"]) for r in reviews["earlier"]], [(201, "alice")])
+        self.assertEqual(reviews["earlier"][0]["body"], "Old review.")
+        self.assertEqual(reviews["count"], 4)
+
+    def test_lists_earlier_summaries_newest_first_across_reviewers(self):
+        bundle = copy.deepcopy(BUNDLE)
+        bundle["reviews"].append({"id": 211, "submitted_at": "2026-01-01T08:00:00Z", "commit_id": "1" * 40,
+                                  "user": {"login": "reviewer-bot[bot]", "type": "Bot"}, "state": "COMMENTED",
+                                  "body": "Even older summary."})
+        bundle["reviews"].append({"id": 212, "submitted_at": "2026-01-01T06:00:00Z", "commit_id": "1" * 40,
+                                  "user": {"login": "alice", "type": "User"}, "state": "COMMENTED",
+                                  "body": "Oldest review."})
+
+        reviews = self.summarize(bundle)["reviews"]
+
+        self.assertEqual([r["id"] for r in reviews["earlier"]], [211, 201, 212])
+        self.assertEqual([r["id"] for r in reviews["items"]], [207, 206, 202, 204])
 
     def test_lists_general_comments_with_a_body(self):
         issue = self.summarize()["issue_comments"]
 
-        self.assertEqual(issue["count"], 7)
+        self.assertEqual(issue["count"], 8)
         self.assertNotIn(305, [c["id"] for c in issue["items"]])
         self.assertEqual(issue["authors"], ["greptile-apps[bot]", "linear[bot]", "me", "patch-agent[bot]", "peer-review[bot]"])
         by_id = {c["id"]: c for c in issue["items"]}
@@ -106,6 +129,18 @@ class SummarizeTests(unittest.TestCase):
         self.assertFalse(by_id[306]["looks_like_trigger"])
         self.assertEqual(by_id[302]["edit_delay_seconds"], 2)
         self.assertEqual([e["id"] for e in issue["edited"]], [302, 308, 301])
+
+    def test_flags_a_trigger_command_followed_by_a_policy(self):
+        # 1 行目がトリガーで 2 行目以降に人の方針があるコメント。1 行だけのトリガーとは分け、
+        # 再レビュー依頼の時刻の候補にもしない。
+        out = self.summarize()
+        by_id = {c["id"]: c for c in out["issue_comments"]["items"]}
+
+        self.assertTrue(by_id[310]["trigger_with_text"])
+        self.assertFalse(by_id[310]["looks_like_trigger"])
+        self.assertFalse(by_id[303]["trigger_with_text"])
+        self.assertFalse(by_id[306]["trigger_with_text"])
+        self.assertEqual(out["re_review"]["requested_at"], "2026-01-01T14:30:00Z")
 
     def test_any_summary_pointing_at_head_counts_as_responded(self):
         # 新しいサマリー（302）は古いコミットを指し、古いサマリー（301）がその場で編集されて
@@ -320,6 +355,70 @@ class SummarizeTests(unittest.TestCase):
         self.assertEqual(out["inline_comments"]["by_reviewer"]["ghost"], 1)
         self.assertEqual(out["threads"][0]["root_author"], "ghost")
 
+    def test_passes_the_pr_state_through(self):
+        pr = self.summarize()["pr"]
+
+        self.assertEqual(pr["state"], "open")
+        self.assertIsNone(pr["merged_at"])
+
+    def test_counts_inline_thread_roots_apart_from_replies(self):
+        inline = self.summarize()["inline_comments"]
+
+        # 103 は 101 への返信。
+        self.assertEqual(inline["root_count"], 3)
+        self.assertEqual(inline["items"][0]["original_commit_id"], "0123456789abcdef0123456789abcdef01234567")
+
+    def test_summarizes_ci_on_the_head(self):
+        ci = self.summarize()["ci"]
+
+        self.assertEqual(ci["head_sha"], HEAD)
+        self.assertEqual(ci["count"], 6)
+        self.assertEqual(ci["by_result"], {"fail": 2, "pass": 1, "pending": 2, "skipping": 1})
+        # 失敗を先に、同じ区分の中は名前順。
+        self.assertEqual([c["name"] for c in ci["items"]],
+                         ["ci/legacy", "test", "build", "coverage", "deploy-preview", "lint"])
+        by_name = {c["name"]: c for c in ci["items"]}
+        self.assertEqual(by_name["test"], {
+            "name": "test", "kind": "check_run", "id": 9001, "app": "github-actions",
+            "status": "completed", "conclusion": "failure", "result": "fail",
+            "url": "https://github.com/octo/widgets/actions/runs/1/job/9001",
+            "started_at": "2026-01-01T16:00:00Z", "completed_at": "2026-01-01T16:05:00Z"})
+        # details_url が無ければ html_url。
+        self.assertEqual(by_name["build"]["url"], "https://github.com/octo/widgets/runs/9003")
+        self.assertEqual(by_name["build"]["result"], "pending")
+        # commit status は state を status と conclusion に分ける。
+        self.assertEqual((by_name["ci/legacy"]["kind"], by_name["ci/legacy"]["status"], by_name["ci/legacy"]["conclusion"]),
+                         ("status", "completed", "error"))
+        self.assertEqual((by_name["coverage"]["status"], by_name["coverage"]["conclusion"], by_name["coverage"]["completed_at"]),
+                         ("pending", None, None))
+
+    def test_classifies_every_ci_conclusion(self):
+        cases = {"success": "pass", "neutral": "pass", "skipped": "skipping", "cancelled": "cancel",
+                 "failure": "fail", "timed_out": "fail", "action_required": "fail", "startup_failure": "fail",
+                 "stale": "fail"}
+        bundle = copy.deepcopy(BUNDLE)
+        bundle["statuses"] = []
+        bundle["check_runs"] = [
+            {"id": i, "name": conclusion, "status": "completed", "conclusion": conclusion, "details_url": None,
+             "html_url": "u", "app": None, "started_at": None, "completed_at": None}
+            for i, conclusion in enumerate(cases)]
+        bundle["check_runs"].append({"id": 99, "name": "queued", "status": "queued", "conclusion": None,
+                                     "details_url": None, "html_url": "u", "app": None,
+                                     "started_at": None, "completed_at": None})
+
+        items = {c["name"]: c["result"] for c in self.summarize(bundle)["ci"]["items"]}
+
+        self.assertEqual(items, {**cases, "queued": "pending"})
+
+    def test_reports_no_ci_as_empty(self):
+        bundle = copy.deepcopy(BUNDLE)
+        bundle["check_runs"] = []
+        bundle["statuses"] = []
+
+        ci = self.summarize(bundle)["ci"]
+
+        self.assertEqual((ci["count"], ci["by_result"], ci["items"]), (0, {}, []))
+
     def test_maps_threads_to_ids_and_existing_replies(self):
         threads = {t["thread_id"]: t for t in self.summarize()["threads"]}
 
@@ -357,13 +456,18 @@ class FetchTests(unittest.TestCase):
     def pages(self):
         base = "repos/octo/widgets"
         return {
-            f"{base}/pulls/12": [{"head": {"sha": HEAD}, "html_url": "https://github.com/octo/widgets/pull/12"}],
+            f"{base}/pulls/12": [{"head": {"sha": HEAD}, "html_url": "https://github.com/octo/widgets/pull/12",
+                                  "state": "closed", "draft": False, "merged_at": "2026-01-02T00:00:00Z",
+                                  "closed_at": "2026-01-02T00:00:00Z"}],
             # 2 ページに分かれた応答を 1 つの配列に平らにすること。
             f"{base}/pulls/12/comments": [[{"id": 1}, {"id": 2}], [{"id": 3}]],
             f"{base}/pulls/12/reviews": [[{"id": 4}], [{"id": 5}]],
             f"{base}/issues/12/comments": [[], [{"id": 6}]],
             "user": [{"login": "me"}],
             "graphql": [graphql_page(thread("T1", 1)), graphql_page(thread("T2", 2))],
+            f"{base}/commits/{HEAD}/check-runs": [{"total_count": 2, "check_runs": [{"id": 7}]},
+                                                  {"total_count": 2, "check_runs": [{"id": 8}]}],
+            f"{base}/commits/{HEAD}/status": [{"state": "success", "statuses": [{"id": 9}]}],
         }
 
     def test_flattens_every_page_into_one_bundle(self):
@@ -371,14 +475,42 @@ class FetchTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
         bundle = json.loads(result.stdout)
+        # merged_at があれば state は merged（REST の state は closed のまま）。
         self.assertEqual(bundle["pr"], {"owner": "octo", "repo": "widgets", "number": 12, "head_sha": HEAD,
-                                        "url": "https://github.com/octo/widgets/pull/12"})
+                                        "url": "https://github.com/octo/widgets/pull/12", "state": "merged",
+                                        "draft": False, "merged_at": "2026-01-02T00:00:00Z",
+                                        "closed_at": "2026-01-02T00:00:00Z"})
         self.assertEqual(bundle["viewer"], "me")
         self.assertEqual([c["id"] for c in bundle["inline_comments"]], [1, 2, 3])
         self.assertEqual([r["id"] for r in bundle["reviews"]], [4, 5])
         self.assertEqual([c["id"] for c in bundle["issue_comments"]], [6])
         # gh は `$endCursor` を受け取るクエリでだけ次のページを取る。
         self.assertEqual([t["id"] for t in bundle["review_threads"]], ["T1", "T2"])
+        # CI は head の check run（ページを平らにする）と commit status。
+        self.assertEqual([c["id"] for c in bundle["check_runs"]], [7, 8])
+        self.assertEqual([s["id"] for s in bundle["statuses"]], [9])
+
+    def test_reports_closed_and_open_states(self):
+        for state, merged_at, expected in (("closed", None, "closed"), ("open", None, "open")):
+            with self.subTest(state=state):
+                pages = self.pages()
+                pages["repos/octo/widgets/pulls/12"][0].update(state=state, merged_at=merged_at)
+
+                result = self.fetch(pages, "octo", "widgets", "12")
+
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout)["pr"]["state"], expected)
+
+    def test_fails_without_a_head_sha(self):
+        # head が取れないと CI を取る先が決まらない。空の CI を返さずに失敗する。
+        pages = self.pages()
+        pages["repos/octo/widgets/pulls/12"][0]["head"] = {"sha": None}
+
+        result = self.fetch(pages, "octo", "widgets", "12")
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+        self.assertNotIn("check-runs", self.calls.read_text())
 
     def test_output_feeds_the_summarizer(self):
         fetched = self.fetch(self.pages(), "octo", "widgets", "12")
