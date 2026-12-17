@@ -435,6 +435,29 @@ class SummarizeTests(unittest.TestCase):
         self.assertTrue(second["is_outdated"])
         self.assertTrue(second["comments_truncated"])
 
+    def test_keeps_the_head_line_apart_from_the_original_line(self):
+        # outdated のスレッドは head に位置が無い。line は表示用に original_line で埋めるが、
+        # head_line は null のまま渡し、元のコミットも添える。
+        out = self.summarize()
+        outdated = next(t for t in out["threads"] if t["thread_id"] == "PRRT_2")
+
+        self.assertEqual((outdated["head_line"], outdated["original_line"], outdated["line"]), (None, 7, 7))
+        self.assertEqual(outdated["original_commit_id"], "0123456789abcdef0123456789abcdef01234567")
+        current = next(t for t in out["threads"] if t["thread_id"] == "PRRT_1")
+        self.assertEqual((current["head_line"], current["original_line"]), (10, 10))
+
+        reply = next(c for c in out["inline_comments"]["items"] if c["id"] == 103)
+        self.assertEqual((reply["head_line"], reply["original_line"], reply["line"]), (None, 10, 10))
+
+    def test_marks_inline_comments_with_their_thread_and_outdated_state(self):
+        items = {c["id"]: c for c in self.summarize()["inline_comments"]["items"]}
+
+        self.assertEqual((items[101]["thread_id"], items[101]["is_outdated"]), ("PRRT_1", False))
+        self.assertEqual((items[103]["thread_id"], items[103]["is_outdated"]), ("PRRT_1", False))
+        self.assertEqual((items[105]["thread_id"], items[105]["is_outdated"]), ("PRRT_2", True))
+        # スレッドの取得に現れないコメント（GitHub Actions の 104）は null。
+        self.assertEqual((items[104]["thread_id"], items[104]["is_outdated"]), (None, None))
+
     def with_copilot_inline_comment(self):
         bundle = copy.deepcopy(BUNDLE)
         comment = copy.deepcopy(bundle["inline_comments"][0])

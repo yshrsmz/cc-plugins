@@ -74,4 +74,13 @@ Each example follows the analysis format in step 3 of [SKILL.md](../SKILL.md). T
 - **Future task**: N/A
 - **Decision**: ✔️ ALREADY ADDRESSED in `5d6e7f8`
 - **Reasoning**: The finding was valid for the commit it was made on, and the fix commit is in the head and covers it; the reply cites the commit so the reviewer can check it
+
+## Review Comment #9: Unescaped value in a shell command (outdated thread)
+- **Category**: 「中」 → ⚠️ Issue
+- **Impact**: High - the thread is outdated (`head_line: null`), but `git show 1a2b3c4:scripts/run.sh` shows the unquoted `$name` at `original_line` 12, and the same line moved to `scripts/run.sh:30` at the head, still unquoted; no commit in `git log 1a2b3c4..<head> -- scripts/run.sh` touches it
+- **Cost**: Low - quote the variable
+- **Alignment**: Follows the project's shell rules
+- **Future task**: No
+- **Decision**: ✅ FIX NOW
+- **Reasoning**: Outdated only means the surrounding lines changed; the problem is still at `scripts/run.sh:30` at the head, so the thread is evaluated and fixed like any other
 ```

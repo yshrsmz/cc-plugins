@@ -20,7 +20,7 @@ Create a summary table like this before evaluating:
 - Pending: [names / none]
 
 ### Inline Comments Retrieved:
-- Total count: X comments (threads: X, of which resolved: X; replies: X)
+- Total count: X comments (threads: X, of which resolved: X and outdated: X; replies: X)
 - Replies raising a new finding: X [list / none]
 - Reviewers: [list all reviewer names including bots, one per `reviewer`]
 - Breakdown by reviewer (from `participants`; name the logins when there are several):

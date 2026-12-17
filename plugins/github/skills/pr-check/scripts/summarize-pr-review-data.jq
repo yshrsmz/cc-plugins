@@ -80,6 +80,8 @@ def ci_bucket($status; $conclusion):
 # GraphQL の author.login はボットの `[bot]` を落とす（`copilot-pull-request-reviewer`）。
 # スレッドの作者は、同じコメントの REST の login（インラインコメントと同じ名前）で書く。
 | ([.inline_comments[] | {key: (.id | tostring), value: .}] | from_entries) as $rest_inline
+| ([.review_threads[] | .id as $tid | .isOutdated as $o | .comments.nodes[]
+    | {key: (.databaseId | tostring), value: {thread_id: $tid, is_outdated: $o}}] | from_entries) as $thread_of
 
 # --- インラインコメント（minimized を除く） ---
 | [.inline_comments[] | select(has("minimized_reason") | not)] as $inline
@@ -89,9 +91,15 @@ def ci_bucket($status; $conclusion):
        edited: (.updated_at != .created_at),
        edit_delay_seconds: edit_delay,
        path,
+       # line は head の行が無ければ original_line で埋めた値（表示と照合用）。
+       # head_line は head での行で、GitHub が head の差分に位置を付けられないと null。
        line: (.line // .original_line),
+       head_line: .line,
+       original_line,
        commit_id,
        original_commit_id,
+       thread_id: $thread_of[.id | tostring].thread_id,
+       is_outdated: $thread_of[.id | tostring].is_outdated,
        author: login,
        reviewer: reviewer,
        author_type: .user.type,
@@ -293,6 +301,9 @@ def ci_bucket($status; $conclusion):
           is_outdated: .isOutdated,
           path,
           line: (.line // .originalLine),
+          head_line: .line,
+          original_line: .originalLine,
+          original_commit_id: ($root.original_commit_id // null),
           root_comment_id: $c[0].databaseId,
           root_author: $root_author,
           root_reviewer: ($root_author | reviewer_of),
