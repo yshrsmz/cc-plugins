@@ -179,6 +179,21 @@ Evaluate every review comment counted in step 2.5 yourself, whatever priority th
 
 A "suggestion" with high impact and low cost should be fixed. An "issue" that's actually a false positive should be skipped. **Never defer something simply because it's labeled as a "suggestion".**
 
+**Mapping a reviewer's severity onto the category**: reviewers use their own scales. Record the reviewer's label as written (for example 「中」 or "Medium severity"), and map it onto a category only for the count summary:
+
+| The reviewer's label | Category |
+| --- | --- |
+| A level above medium, or one the reviewer marks as blocking: 高, High, Critical, 🔴, P0, and P1 when the scale has a P2 below it | 🔴 critical |
+| The middle level: 中, Medium, ⚠️, 🟡 | ⚠️ issue |
+| A level below medium, or one marked optional: 低, Low, 💡, nit, optional | 💡 suggestion |
+| Praise with nothing to change: ✅ | Not a finding; not counted |
+| No label | Unlabeled; count it as unlabeled, and do not infer a category from the text |
+
+- A two-level scale (for example "issue" and "nit") maps onto ⚠️ issue and 💡 suggestion.
+- When an inline comment carries no label but the reviewer's summary lists it with one, use the summary's. Copilot's review summary links each finding to its inline comment (`#discussion_r<comment id>`) next to an image whose alt text gives the severity (`Medium severity`); match on the comment id.
+- When a summary counts its findings per severity (for example 「低 4 件」), your per-category count of that reviewer's findings must agree with it; a difference means a finding was dropped or mapped onto the wrong row.
+- The mapping changes only the label. It never decides FIX NOW, DEFER, or SKIP.
+
 **DEFERRAL RULE**: Deferring means leaving a valid finding unfixed in this PR (fix later, out of scope for this PR). You can ONLY defer a finding when its follow-up is **tracked somewhere the reviewer can see**. Before deciding to defer:
 1. Check the project's task tracking (e.g. `.spec-workflow/specs/*/tasks.md`, `openspec/changes/*/tasks.md`, or open issues) for a pending task that would address the finding
 2. If a future task or an open issue exists, cite it: the issue URL, or the task number with a link to the task file
@@ -207,7 +222,7 @@ If neither holds up, the finding is not addressed; decide FIX NOW, DEFER, or SKI
 ### For EACH review comment, analyze and report:
 
 1. **What the issue is**: Clearly describe the problem or suggestion
-2. **Reviewer's category**: What label was assigned (✅ well done, ⚠️ issue, 💡 suggestion, 🔴 critical)
+2. **Reviewer's category**: The reviewer's label as written, and the category it maps onto (🔴 critical, ⚠️ issue, 💡 suggestion, or unlabeled)
 3. **Your independent assessment** (this determines your decision, NOT the category):
   - Code quality impact (readability, maintainability, correctness)
   - Alignment with project patterns and standards (CLAUDE.md, AGENTS.md)
@@ -226,7 +241,7 @@ Read [evaluation-examples.md](references/evaluation-examples.md) for eight examp
 ### Present your analysis BEFORE making changes
 
 After evaluating all comments, present your complete analysis to the user with:
-- **Count summary**: "Evaluated X findings: Y critical, Z issues, W suggestions"; also give the number per decision (FIX NOW, ALREADY ADDRESSED, DEFER, SKIP)
+- **Count summary**: "Evaluated X findings: Y critical, Z issues, W suggestions, U unlabeled" (mapped as in "Mapping a reviewer's severity onto the category"); also give the number per decision (FIX NOW, ALREADY ADDRESSED, DEFER, SKIP)
 - Summary table of all issues with your decisions
 - Which fixes you'll implement
 - Which you'll defer or skip and why, and the Issues you propose to create
