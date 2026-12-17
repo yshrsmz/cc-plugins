@@ -101,7 +101,7 @@ Many review bots do not post a new comment when they have nothing new to say; th
 This is the only reliable check. The script compares two sources with `re_review.head_sha`, in this order of preference:
 
 1. The `commit_id` of the bot's formal reviews (`pulls/{N}/reviews` with a body): the commit GitHub recorded when the review was submitted. It works for bots that never write a SHA, such as Copilot. Result: `review_commit_check` (`match` / `no_match` / `none`).
-2. The commit the bot writes into its summary, anchored on its label: `` <label>: `<sha>` `` or `<label>: ... commit/<sha>` (Greptile writes `Last reviewed commit:` followed by a link to `.../commit/<sha>`, peer-review writes `` レビューした head: `<sha>` ``), or `reviewed=<sha>` in an HTML comment. Compared by prefix, because bots may write a short SHA. Result: `sha_check` (`match` / `no_match` / `not_stated`).
+2. The commit the bot writes into its summary, anchored on its label: `` <label>: `<sha>` `` or `<label>: ... commit/<sha>` (Greptile writes `Last reviewed commit:` followed by a link to `.../commit/<sha>`, review-agent writes `` レビューした head: `<sha>` ``), or `reviewed=<sha>` in an HTML comment. Compared by prefix, because bots may write a short SHA. Result: `sha_check` (`match` / `no_match` / `not_stated`).
 
 `commit_check` combines them, and `basis` names the source it rests on:
 
@@ -109,7 +109,7 @@ This is the only reliable check. The script compares two sources with `re_review
 - `result: no_match`: nothing points at HEAD (still an older commit) → ⏳ not yet responded (waiting for the re-review after the push)
 - `result: unknown`: the bot has neither a formal review nor a labelled summary → go to check 2. An empty extraction means "no label or commit in the summary", not "no match"
 
-Labels differ per bot. The defaults are `Last reviewed commit` (Greptile) and `レビューした head` (peer-review); for another bot, rerun the pipeline with `--label "<label>"` on the summarize script (repeatable; it replaces the defaults). If you cannot identify the label the bot uses and it has no formal review, skip check 1 and go to check 2 rather than guessing.
+Labels differ per bot. The defaults are `Last reviewed commit` (Greptile) and `レビューした head` (review-agent); for another bot, rerun the pipeline with `--label "<label>"` on the summarize script (repeatable; it replaces the defaults). If you cannot identify the label the bot uses and it has no formal review, skip check 1 and go to check 2 rather than guessing.
 
 #### Check 2 (supporting): compare `updated_at` with the latest request
 
@@ -147,7 +147,7 @@ Read every review summary and every issue comment classified as review feedback,
 
 ### Fill in findings the latest summary omits
 
-A latest summary sometimes says it left out findings it had already posted, giving a count but no details (peer-review writes 「投稿済みの指摘と同じなので再掲を省いた指摘: N 件」). Reading only the latest summary drops those findings, so fill them in:
+A latest summary sometimes says it left out findings it had already posted, giving a count but no details (review-agent writes 「投稿済みの指摘と同じなので再掲を省いた指摘: N 件」). Reading only the latest summary drops those findings, so fill them in:
 
 1. Take the omitted count the summary states, and the severity breakdown if it gives one (for example 「低 4 件（同 0 件）」: 4 low findings at this head, none newly posted).
 2. Look for those findings, newest first, in the same reviewer's inline comments and earlier summaries: `reviews.earlier` with the same `author`, and older entries by the same author in `issue_comments.items`.

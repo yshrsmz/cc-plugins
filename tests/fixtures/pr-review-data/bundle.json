@@ -178,7 +178,7 @@
       "submitted_at": "2026-01-01T15:20:00Z",
       "commit_id": "2222222222222222222222222222222222222222",
       "user": {
-        "login": "peer-review[bot]",
+        "login": "review-agent[bot]",
         "type": "Bot"
       },
       "state": "COMMENTED",
@@ -189,7 +189,7 @@
       "submitted_at": "2026-01-01T19:00:00Z",
       "commit_id": "abcdef1234567890abcdef1234567890abcdef12",
       "user": {
-        "login": "patch-agent[bot]",
+        "login": "worker-agent[bot]",
         "type": "Bot"
       },
       "state": "COMMENTED",
@@ -269,10 +269,10 @@
       "created_at": "2026-01-01T15:00:00Z",
       "updated_at": "2026-01-01T18:00:00Z",
       "user": {
-        "login": "peer-review[bot]",
+        "login": "review-agent[bot]",
         "type": "Bot"
       },
-      "body": "<!-- peer-review-summary head=3333333333333333333333333333333333333333 state=done reviewed=abcdef1234567890abcdef1234567890abcdef12 -->\n## Review summary\n- Latest: head `abcdef123456`"
+      "body": "<!-- review-agent-summary head=3333333333333333333333333333333333333333 state=done reviewed=abcdef1234567890abcdef1234567890abcdef12 -->\n## Review summary\n- Latest: head `abcdef123456`"
     },
     {
       "id": 309,
@@ -280,10 +280,10 @@
       "created_at": "2026-01-01T19:00:01Z",
       "updated_at": "2026-01-01T19:00:01Z",
       "user": {
-        "login": "patch-agent[bot]",
+        "login": "worker-agent[bot]",
         "type": "Bot"
       },
-      "body": "<!-- patch-agent:comment run=run-1 kind=result part=1 -->\nFixed the null check and pushed."
+      "body": "<!-- worker-agent:comment run=run-1 kind=result part=1 -->\nFixed the null check and pushed."
     },
     {
       "id": 310,
