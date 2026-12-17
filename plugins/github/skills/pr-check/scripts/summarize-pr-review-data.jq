@@ -23,6 +23,13 @@ def login: .user.login // "ghost";
 
 def is_bot: (.user.type // "") == "Bot" or (login | endswith("[bot]"));
 
+# 同じボットが場所によって別の login で現れるものを、1 つのレビュアー名に束ねる。
+# Copilot はインラインコメントでは `Copilot`、レビューでは `copilot-pull-request-reviewer[bot]` になる。
+# レビュアー別の件数と再レビューの判定は、この名前（reviewer）で数える。author は API の login のまま残す。
+def reviewer_aliases: {"Copilot": "copilot-pull-request-reviewer[bot]"};
+def reviewer_of: . as $l | reviewer_aliases[$l] // $l;
+def reviewer: login | reviewer_of;
+
 def regex_escape: gsub("(?<c>[\\\\.^$|?*+()\\[\\]{}])"; "\\\(.c)");
 
 # サマリー本文から「レビューしたコミット」を取り出す。次の順に試す。
@@ -69,6 +76,11 @@ def ci_bucket($status; $conclusion):
 | .viewer as $viewer
 | ($labels | map(regex_escape) | join("|")) as $label_re
 
+# --- スレッドとインラインコメントの対応 ---
+# GraphQL の author.login はボットの `[bot]` を落とす（`copilot-pull-request-reviewer`）。
+# スレッドの作者は、同じコメントの REST の login（インラインコメントと同じ名前）で書く。
+| ([.inline_comments[] | {key: (.id | tostring), value: .}] | from_entries) as $rest_inline
+
 # --- インラインコメント（minimized を除く） ---
 | [.inline_comments[] | select(has("minimized_reason") | not)] as $inline
 | ($inline
@@ -81,6 +93,7 @@ def ci_bucket($status; $conclusion):
        commit_id,
        original_commit_id,
        author: login,
+       reviewer: reviewer,
        author_type: .user.type,
        in_reply_to_id,
        via_github_actions: (.performed_via_github_app.name == "GitHub Actions"),
@@ -93,9 +106,9 @@ def ci_bucket($status; $conclusion):
 # そのときに同じレビュアーの以前のサマリーから補えるよう、古いものも earlier に残す。
 | [.reviews[] | select(submitted and has_body)] as $reviews_all
 | ($reviews_all
-   | group_by(login)
+   | group_by(reviewer)
    | map(sort_by(.submitted_at) | reverse
-         | map({id, submitted_at, author: login, author_type: .user.type, state, commit_id, body}))) as $reviews_by_author
+         | map({id, submitted_at, author: login, reviewer: reviewer, author_type: .user.type, state, commit_id, body}))) as $reviews_by_author
 | ([$reviews_by_author[] | .[0]] | sort_by(.submitted_at) | reverse) as $review_items
 | ([$reviews_by_author[] | .[1:][]] | sort_by(.submitted_at) | reverse) as $review_earlier
 
@@ -107,6 +120,7 @@ def ci_bucket($status; $conclusion):
        edited: (.updated_at != .created_at),
        edit_delay_seconds: edit_delay,
        author: login,
+       reviewer: reviewer,
        author_type: .user.type,
        by_viewer: (login == $viewer),
        looks_like_trigger: looks_like_trigger,
@@ -140,7 +154,8 @@ def ci_bucket($status; $conclusion):
        | (if .source == "review" then ($c.commit_id // null) else null end) as $commit_id
        | ($c.updated_at // $c.submitted_at) as $last
        | {
-           author: ($c | login),
+           author: ($c | reviewer),
+           login: ($c | login),
            source,
            id: $c.id,
            created_at: ($c.created_at // $c.submitted_at),
@@ -176,6 +191,7 @@ def ci_bucket($status; $conclusion):
           else "not_stated" end) as $sha_check
        | {
            author: $s[0].author,
+           logins: ([$s[] | .login] | unique),
            # commit_id を優先し、無ければ本文の SHA。どちらも無ければ unknown（時刻で判断する）。
            # 一致は根拠を問わず一致とする。その場で編集されたサマリーだけが HEAD を指し、
            # formal review は古い commit のまま、ということがあるため。
@@ -229,11 +245,26 @@ def ci_bucket($status; $conclusion):
       by_result: ([$ci_items[] | .result] | tally),
       items: $ci_items
     },
+    # レビュアー（束ねた名前）ごとの件数。報告の「レビュアー別の内訳」に使う。
+    participants: (
+      [($inline[] | {r: reviewer, l: login, k: (if .in_reply_to_id == null then "thread" else "reply" end)}),
+       ($review_items[] | {r: .reviewer, l: .author, k: "review"}),
+       ($review_earlier[] | {r: .reviewer, l: .author, k: "earlier_review"}),
+       ($issue_items[] | {r: .reviewer, l: .author, k: "issue_comment"})]
+      | group_by(.r)
+      | map({
+          reviewer: .[0].r,
+          logins: (map(.l) | unique),
+          inline_threads: (map(select(.k == "thread")) | length),
+          inline_replies: (map(select(.k == "reply")) | length),
+          reviews: (map(select(.k == "review" or .k == "earlier_review")) | length),
+          issue_comments: (map(select(.k == "issue_comment")) | length)
+        })),
     inline_comments: {
       count: ($inline | length),
       root_count: ([$inline[] | select(.in_reply_to_id == null)] | length),
-      reviewers: ([$inline[] | login] | unique),
-      by_reviewer: ([$inline[] | login] | tally),
+      reviewers: ([$inline[] | reviewer] | unique),
+      by_reviewer: ([$inline[] | reviewer] | tally),
       github_actions_count: ([$inline_items[] | select(.via_github_actions)] | length),
       edited: [$inline_items[] | select(.edited) | {id, author, created_at, updated_at, edit_delay_seconds}],
       replies: [$inline_items[] | select(.in_reply_to_id != null) | {id, author, in_reply_to_id}],
@@ -241,7 +272,7 @@ def ci_bucket($status; $conclusion):
     },
     reviews: {
       count: ($review_items | length),
-      reviewers: ([$reviews_all[] | login] | unique),
+      reviewers: ([$reviews_all[] | reviewer] | unique),
       items: $review_items,
       earlier: $review_earlier
     },
@@ -254,6 +285,8 @@ def ci_bucket($status; $conclusion):
     threads: [
       .review_threads[]
       | .comments.nodes as $c
+      | $rest_inline[$c[0].databaseId | tostring] as $root
+      | (($root | if . == null then null else login end) // $c[0].author.login // "ghost") as $root_author
       | {
           thread_id: .id,
           is_resolved: .isResolved,
@@ -261,10 +294,16 @@ def ci_bucket($status; $conclusion):
           path,
           line: (.line // .originalLine),
           root_comment_id: $c[0].databaseId,
-          root_author: ($c[0].author.login // "ghost"),
+          root_author: $root_author,
+          root_reviewer: ($root_author | reviewer_of),
           root_body: $c[0].body,
           comments_truncated: (.comments.totalCount > ($c | length)),
-          replies: [$c[1:][] | {comment_id: .databaseId, author: (.author.login // "ghost"), created_at: .createdAt, body}]
+          replies: [$c[1:][] | {
+            comment_id: .databaseId,
+            author: (($rest_inline[.databaseId | tostring] | if . == null then null else login end) // .author.login // "ghost"),
+            created_at: .createdAt,
+            body
+          }]
         }
     ],
     re_review: {

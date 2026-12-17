@@ -49,7 +49,7 @@ bash "<absolute-path-to-pr-check>/scripts/fetch-pr-review-data.sh" {owner} {repo
 
 If the pipeline exits non-zero, the fetch failed; stop and report the error. Use these keys of the output:
 
-- `threads[]`: every review thread (all pages), with `thread_id` (the `thread_node_id` for the resolve API), `root_comment_id` (the `comment_id` for the reply API), `is_resolved`, `is_outdated`, `path`, `line`, `root_author`, `root_body`, and the `replies` in the thread
+- `threads[]`: every review thread (all pages), with `thread_id` (the `thread_node_id` for the resolve API), `root_comment_id` (the `comment_id` for the reply API), `is_resolved`, `is_outdated`, `path`, `line`, `root_author` (the same login as `author` in `inline_comments.items[]`), `root_body`, and the `replies` in the thread
 - `inline_comments.items[]`: the inline comments that are not minimized, with `id`, `node_id`, `in_reply_to_id`, `path`, `line`, `author`, and `body`
 
 ### Check for existing replies

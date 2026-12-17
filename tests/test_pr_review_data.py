@@ -424,7 +424,9 @@ class SummarizeTests(unittest.TestCase):
 
         first = threads["PRRT_1"]
         self.assertEqual(first["root_comment_id"], 101)
-        self.assertEqual(first["root_author"], "reviewer-bot")
+        # GraphQL は `[bot]` を落とす。インラインコメントと同じ REST の login で書く。
+        self.assertEqual(first["root_author"], "reviewer-bot[bot]")
+        self.assertEqual(first["root_reviewer"], "reviewer-bot[bot]")
         self.assertFalse(first["is_resolved"])
         self.assertEqual(first["replies"], [{"comment_id": 103, "author": "me", "created_at": "2026-01-01T11:00:00Z", "body": "Fixed in 1234567."}])
         self.assertFalse(first["comments_truncated"])
@@ -432,6 +434,61 @@ class SummarizeTests(unittest.TestCase):
         self.assertEqual(second["line"], 7)
         self.assertTrue(second["is_outdated"])
         self.assertTrue(second["comments_truncated"])
+
+    def with_copilot_inline_comment(self):
+        bundle = copy.deepcopy(BUNDLE)
+        comment = copy.deepcopy(bundle["inline_comments"][0])
+        comment.update({"id": 106, "node_id": "PRRC_106", "user": {"login": "Copilot", "type": "Bot"},
+                        "body": "Possible off-by-one."})
+        bundle["inline_comments"].append(comment)
+        thread = copy.deepcopy(bundle["review_threads"][0])
+        thread["id"] = "PRRT_3"
+        thread["comments"] = {"totalCount": 1, "nodes": [
+            {"id": "PRRC_106", "databaseId": 106, "createdAt": comment["created_at"],
+             "author": {"login": "copilot-pull-request-reviewer"}, "body": comment["body"]}]}
+        bundle["review_threads"].append(thread)
+        return bundle
+
+    def test_groups_copilot_inline_comments_with_its_reviews(self):
+        # Copilot はインラインコメントでは `Copilot`、レビューでは `copilot-pull-request-reviewer[bot]`、
+        # GraphQL では `copilot-pull-request-reviewer` になる。1 人のレビュアーとして数える。
+        out = self.summarize(self.with_copilot_inline_comment())
+        name = "copilot-pull-request-reviewer[bot]"
+
+        item = next(c for c in out["inline_comments"]["items"] if c["id"] == 106)
+        self.assertEqual((item["author"], item["reviewer"]), ("Copilot", name))
+        self.assertEqual(out["inline_comments"]["by_reviewer"][name], 1)
+        self.assertNotIn("Copilot", out["inline_comments"]["reviewers"])
+        thread = next(t for t in out["threads"] if t["thread_id"] == "PRRT_3")
+        self.assertEqual((thread["root_author"], thread["root_reviewer"]), ("Copilot", name))
+        copilot = next(p for p in out["participants"] if p["reviewer"] == name)
+        self.assertEqual(copilot, {"reviewer": name, "logins": ["Copilot", name],
+                                   "inline_threads": 1, "inline_replies": 0, "reviews": 1, "issue_comments": 0})
+        self.assertNotIn("Copilot", [p["reviewer"] for p in out["participants"]])
+
+    def test_groups_a_bot_under_one_reviewer_for_re_review(self):
+        bundle = self.with_copilot_inline_comment()
+        # 別名の login で書かれた印つきのサマリーも、同じボットの判定に入る。
+        bundle["issue_comments"].append({
+            "id": 399, "created_at": "2026-01-01T20:00:00Z", "updated_at": "2026-01-01T20:00:00Z",
+            "user": {"login": "Copilot", "type": "Bot"}, "html_url": "https://example.invalid/c/399",
+            "body": f"<!-- reviewed={HEAD} -->\nSummary"})
+
+        bots = [b for b in self.summarize(bundle)["re_review"]["bots"]
+                if b["author"] == "copilot-pull-request-reviewer[bot]"]
+
+        self.assertEqual(len(bots), 1)
+        self.assertEqual(bots[0]["logins"], ["Copilot", "copilot-pull-request-reviewer[bot]"])
+        self.assertEqual(bots[0]["sha_check"], "match")
+        self.assertEqual([s["login"] for s in bots[0]["summaries"]], ["Copilot", "copilot-pull-request-reviewer[bot]"])
+
+    def test_counts_participants_per_reviewer(self):
+        participants = {p["reviewer"]: p for p in self.summarize()["participants"]}
+
+        self.assertEqual(participants["reviewer-bot[bot]"]["inline_threads"], 1)
+        self.assertEqual(participants["me"]["inline_replies"], 1)
+        # alice は最新のサマリー 202 と以前の 201 を書いた。インラインのスレッドは 105。
+        self.assertEqual((participants["alice"]["reviews"], participants["alice"]["inline_threads"]), (2, 1))
 
 
 class FetchTests(unittest.TestCase):

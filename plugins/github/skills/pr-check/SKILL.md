@@ -40,12 +40,20 @@ bash "<absolute-path-to-this-skill>/scripts/fetch-pr-review-data.sh" {owner} {re
 The host comes from gh: for GitHub Enterprise, prefix both commands with `GH_HOST=<host>`. If the fetch fails, the pipeline exits non-zero (the summarize script rejects empty input, so this holds without `pipefail`); stop and report the error, and do not evaluate a partial retrieval. The output has these keys:
 
 - `pr`: `owner`, `repo`, `number`, `head_sha`, `url`, `state` (`open` / `closed` / `merged`), `draft`, `merged_at`, `closed_at`
+- `participants`: one entry per reviewer, with the `logins` it appeared under and its counts of `inline_threads`, `inline_replies`, `reviews` (including earlier ones), and `issue_comments` (see "One reviewer under several logins" below)
 - `ci`: the checks on the PR head: `head_sha`, `count`, `by_result`, and `items` (failures first), each with `name`, `kind` (`check_run` or `status`), `id`, `app`, `status`, `conclusion`, `result` (`fail` / `cancel` / `pending` / `skipping` / `pass`), `url`, `started_at`, `completed_at`
-- `inline_comments`: `count`, `root_count` (comments that start a thread; the rest are replies), `reviewers`, `by_reviewer`, `edited`, `replies`, `github_actions_count`, and `items` (newest first, with `commit_id` and `original_commit_id`; `via_github_actions` marks comments from GitHub Actions)
-- `reviews`: `count` (reviewers with a non-empty summary), `reviewers`, `items` (the latest summary per reviewer, newest first, with `commit_id`), and `earlier` (every older non-empty summary of each reviewer, newest first, same fields)
-- `issue_comments`: `count`, `authors`, `edited`, and `items` (newest first, with `edit_delay_seconds`, `by_viewer`, `looks_like_trigger`, and `trigger_with_text`)
-- `threads`: review threads with `thread_id`, `root_comment_id`, `is_resolved`, and the `replies` in each
+- `inline_comments`: `count`, `root_count` (comments that start a thread; the rest are replies), `reviewers`, `by_reviewer`, `edited`, `replies`, `github_actions_count`, and `items` (newest first, with `author`, `reviewer`, `commit_id`, and `original_commit_id`; `via_github_actions` marks comments from GitHub Actions)
+- `reviews`: `count` (reviewers with a non-empty summary), `reviewers`, `items` (the latest summary per reviewer, newest first, with `author`, `reviewer`, and `commit_id`), and `earlier` (every older non-empty summary of each reviewer, newest first, same fields)
+- `issue_comments`: `count`, `authors`, `edited`, and `items` (newest first, with `author`, `reviewer`, `edit_delay_seconds`, `by_viewer`, `looks_like_trigger`, and `trigger_with_text`)
+- `threads`: review threads with `thread_id`, `root_comment_id`, `root_author`, `root_reviewer`, `is_resolved`, and the `replies` in each
 - `re_review`: material for deciding whether each bot has re-reviewed (see below)
+
+### One reviewer under several logins
+
+A bot can appear under a different login in each place. Copilot writes its inline comments as `Copilot` and its reviews as `copilot-pull-request-reviewer[bot]`, and the GraphQL API drops the `[bot]` suffix. The summarize script groups these: `author` (and `root_author`, `replies[].author`) is the REST login, and `reviewer` (and `root_reviewer`, `re_review.bots[].author`) is the name it counts under. `inline_comments.reviewers` / `by_reviewer`, `reviews.items` (the latest summary per reviewer), `participants`, and `re_review.bots` all use `reviewer`, and their `logins` list the logins behind it.
+
+- Count and report per `reviewer`, and name its logins in the breakdown, so that one bot is not reported as two reviewers.
+- The script knows only the aliases GitHub itself creates. If another bot posts under two logins in the same role, report them as one reviewer and say which logins you merged and why; do not merge two bots just because their names look alike.
 
 Many review bots (Greptile, for example) post their review summary as an issue comment, not as a review. Zero results under `reviews` therefore does not mean there is no review summary; do not report "no review summary" until `issue_comments` is also empty.
 
@@ -130,7 +138,7 @@ Reviews from `pulls/{N}/reviews` have no `updated_at`, only `submitted_at` (`sou
 
 ## 2.5. Verify completeness
 
-Before evaluating, complete this checklist and report the results. The counts here are what step 3 is checked against. Take them from the script output: `pr.state`, `ci`, `inline_comments.count` / `root_count` / `reviewers` / `by_reviewer` / `edited`, `threads[].is_resolved`, `reviews.count` / `reviewers`, `issue_comments.count` / `authors` / `edited`, and `re_review`.
+Before evaluating, complete this checklist and report the results. The counts here are what step 3 is checked against. Take them from the script output: `pr.state`, `ci`, `participants`, `inline_comments.count` / `root_count` / `reviewers` / `by_reviewer` / `edited`, `threads[].is_resolved`, `reviews.count` / `reviewers`, `issue_comments.count` / `authors` / `edited`, and `re_review`.
 
 ### Count inline comments by thread
 

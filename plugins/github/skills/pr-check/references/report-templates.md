@@ -22,11 +22,12 @@ Create a summary table like this before evaluating:
 ### Inline Comments Retrieved:
 - Total count: X comments (threads: X, of which resolved: X; replies: X)
 - Replies raising a new finding: X [list / none]
-- Reviewers: [list all reviewer names including bots]
-- Breakdown by reviewer:
-  - Copilot: X comments
+- Reviewers: [list all reviewer names including bots, one per `reviewer`]
+- Breakdown by reviewer (from `participants`; name the logins when there are several):
+  - copilot-pull-request-reviewer[bot] (logins: Copilot, copilot-pull-request-reviewer[bot]): X comments
   - user1: X comments
   - etc.
+- Logins merged by hand (not by the script): [logins and why / none]
 - Edited (updated_at != created_at): [author and updated time / none]
 
 ### Review Summaries Retrieved (pulls/{N}/reviews):
