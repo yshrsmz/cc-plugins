@@ -39,46 +39,17 @@ Also collect the findings that have no inline thread (counted in pr-check step 2
 
 You MUST fetch review threads to obtain `comment_id` (for reply API) and `thread_node_id` (for resolve API).
 
-### Fetch review threads via GraphQL:
+Run the pr-check scripts. Resolve `../pr-check/scripts/` to an absolute path from the absolute path of this SKILL.md (the installed skill the host loaded), not relative to the target repository's working directory. For GitHub Enterprise, prefix both commands with `GH_HOST=<host>`:
 
 ```bash
-gh api graphql --paginate -f query='
-  query($owner: String!, $repo: String!, $pr: Int!, $cursor: String) {
-    repository(owner: $owner, name: $repo) {
-      pullRequest(number: $pr) {
-        reviewThreads(first: 100, after: $cursor) {
-          pageInfo { hasNextPage endCursor }
-          nodes {
-            id
-            isResolved
-            isOutdated
-            comments(first: 1) {
-              nodes {
-                id
-                databaseId
-                body
-                path
-                line
-                author { login }
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-' -f owner='{owner}' -f repo='{repo}' -F pr={PR_NUMBER}
+bash "<absolute-path-to-pr-check>/scripts/fetch-pr-review-data.sh" {owner} {repo} {PR_NUMBER} \
+  | bash "<absolute-path-to-pr-check>/scripts/summarize-pr-review-data.sh"
 ```
 
-### Also fetch inline comments with IDs (for reply API):
+If the pipeline exits non-zero, the fetch failed; stop and report the error. Use these keys of the output:
 
-```bash
-gh api repos/{owner}/{repo}/pulls/{PR_NUMBER}/comments --paginate --jq '
-  [.[] | select(has("minimized_reason") | not)]
-  | .[]
-  | {id, node_id, in_reply_to_id, path, line: (.line // .original_line), author: .user.login, body: .body[0:100]}
-'
-```
+- `threads[]`: every review thread (all pages), with `thread_id` (the `thread_node_id` for the resolve API), `root_comment_id` (the `comment_id` for the reply API), `is_resolved`, `is_outdated`, `path`, `line`, `root_author`, `root_body`, and the `replies` in the thread
+- `inline_comments.items[]`: the inline comments that are not minimized, with `id`, `node_id`, `in_reply_to_id`, `path`, `line`, `author`, and `body`
 
 ### Check for existing replies
 
@@ -120,28 +91,29 @@ Process each comment one at a time based on its decision.
 
 Every evaluated thread gets a reply that states the decision. It is then resolved, whether or not it was fixed, with one exception: a DEFER without an Issue or task URL stays unresolved, because the open thread is the only place the follow-up remains visible. The reply carries the reasoning, so a reviewer who disagrees can still answer in the thread or reopen it.
 
+A reason or summary can quote the reviewer's text, so write each reply body, and the PR comment in e, to a file as "Text passed to commands" in [runtime.md](../../references/runtime.md) describes, and pass the file to `gh`.
+
 ### a. FIX NOW — Reply:
 
-```bash
-gh api repos/{owner}/{repo}/pulls/{PR_NUMBER}/comments/{comment_id}/replies \
-  -f body='Fixed in {commit_short_hash}.
+Body:
 
-{1-line summary of what was fixed}'
+```
+Fixed in {commit_short_hash}.
+
+{1-line summary of what was fixed}
+```
+
+```bash
+gh api repos/{owner}/{repo}/pulls/{PR_NUMBER}/comments/{comment_id}/replies -F body=@<file containing the reply>
 ```
 
 ### b. SKIP — Reply with reason:
 
-```bash
-gh api repos/{owner}/{repo}/pulls/{PR_NUMBER}/comments/{comment_id}/replies \
-  -f body='Skipped: {reason why this was skipped}'
-```
+Body: `Skipped: {reason why this was skipped}`, posted with the same command as a.
 
 ### c. DEFER — Reply with reason and tracking URL:
 
-```bash
-gh api repos/{owner}/{repo}/pulls/{PR_NUMBER}/comments/{comment_id}/replies \
-  -f body='Deferred: {reason}. Tracked in {Issue or task URL}.'
-```
+Body: `Deferred: {reason}. Tracked in {Issue or task URL}.`, posted with the same command as a.
 
 If the finding has no Issue or task URL (one could not be created, or creating one needed a judgment call), write the reason without the "Tracked in" sentence, do not resolve the thread, and list the finding under "Deferred without an Issue" in the summary.
 
@@ -161,15 +133,7 @@ gh api graphql -f query='
 
 Summaries and general comments have no reply thread and cannot be resolved, so report the outcome of every finding collected in step 2 without an inline thread in a single PR comment, including the ones that were not fixed. For each finding, name the comment it came from (author and heading) and write what the rules below prescribe for its decision.
 
-Before writing the comment, check whether an outcome was already reported, so that rerunning this skill or running it after pr-check does not post the same report twice. Fetch the general comments posted by the account you are using:
-
-```bash
-me=$(gh api user --jq '.login')
-gh api repos/{owner}/{repo}/issues/{PR_NUMBER}/comments --paginate --slurp | jq -r --arg me "$me" 'add
-  | [.[] | select(.user.login == $me)]
-  | sort_by(.created_at)
-  | .[] | "Created: \(.created_at)\nURL: \(.html_url)\nBody: \(.body)\n---"'
-```
+Before writing the comment, check whether an outcome was already reported, so that rerunning this skill or running it after pr-check does not post the same report twice. Fetch the general comments posted by the account you are using: run the pipeline from step 3 again (it reflects comments posted since), and read the entries of `issue_comments.items[]` with `by_viewer: true` (`created_at`, `url`, `body`).
 
 Leave out every finding whose outcome one of those comments already reports with the same decision and the same fix commit, reason, or tracking URL. A finding whose decision or details changed since then is reported again. Post only the remaining findings, and skip the comment when none remain (note the skipped findings in the summary). Skip this step entirely when there are no findings without an inline thread.
 

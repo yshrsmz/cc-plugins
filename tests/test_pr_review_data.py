@@ -1,0 +1,428 @@
+"""Regression tests for the pr-check scripts that collect and summarize review data."""
+
+import copy
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = ROOT / "plugins/github/skills/pr-check/scripts"
+FETCH = SCRIPTS / "fetch-pr-review-data.sh"
+SUMMARIZE = SCRIPTS / "summarize-pr-review-data.sh"
+BUNDLE = json.loads((ROOT / "tests/fixtures/pr-review-data/bundle.json").read_text())
+HEAD = BUNDLE["pr"]["head_sha"]
+
+# `gh api` を PR_PAGES（{endpoint: [page, ...]}）から答える。--paginate --slurp ならページの配列を、
+# そうでなければ先頭ページを出す。graphql は実際の gh と同じく、クエリが `$endCursor` を
+# 受け取るときだけ 2 ページ目以降を取りに行く。呼ばれた endpoint は GH_CALLS に追記する。
+FAKE_GH = """#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\\n' "$*" >> "$GH_CALLS"
+python3 - "$@" <<'PY'
+import json, os, sys
+args = sys.argv[1:]
+pages = json.loads(os.environ["PR_PAGES"])
+assert args[0] == "api", args
+endpoint = args[1]
+if endpoint == "graphql":
+    query = next(a for a in args if a.startswith("query="))
+    found = pages["graphql"]
+    if "$endCursor" not in query:
+        found = found[:1]
+else:
+    found = pages[endpoint.split("?")[0]]
+if "--paginate" in args and "--slurp" in args:
+    print(json.dumps(found))
+else:
+    print(json.dumps(found[0]))
+PY
+"""
+
+
+def thread(node_id, *comments):
+    return {
+        "id": node_id, "isResolved": False, "isOutdated": False,
+        "path": "a.py", "line": 1, "originalLine": 1,
+        "comments": {"totalCount": len(comments), "nodes": [
+            {"id": f"C{c}", "databaseId": c, "createdAt": "2026-01-01T00:00:00Z",
+             "author": {"login": "u"}, "body": "b"} for c in comments]},
+    }
+
+
+def graphql_page(*threads):
+    return {"data": {"repository": {"pullRequest": {"reviewThreads": {
+        "pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": list(threads)}}}}}
+
+
+def run(cmd, stdin=None, env=None):
+    return subprocess.run(cmd, input=stdin, env=env, capture_output=True, text=True, check=False)
+
+
+class SummarizeTests(unittest.TestCase):
+    def summarize(self, bundle=None, *args):
+        result = run(["bash", str(SUMMARIZE), *args], stdin=json.dumps(bundle or BUNDLE))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def bot(self, out, author):
+        return next(b for b in out["re_review"]["bots"] if b["author"] == author)
+
+    def test_counts_inline_comments_without_minimized_ones(self):
+        inline = self.summarize()["inline_comments"]
+
+        self.assertEqual(inline["count"], 4)
+        self.assertNotIn(102, [c["id"] for c in inline["items"]])
+        self.assertEqual(inline["reviewers"], ["alice", "github-actions[bot]", "me", "reviewer-bot[bot]"])
+        self.assertEqual(inline["by_reviewer"], {"alice": 1, "github-actions[bot]": 1, "me": 1, "reviewer-bot[bot]": 1})
+        self.assertEqual(inline["github_actions_count"], 1)
+        # 新しい順。line が null なら original_line。
+        self.assertEqual([c["id"] for c in inline["items"]], [103, 101, 104, 105])
+        self.assertEqual(inline["items"][0]["line"], 10)
+        self.assertEqual(inline["replies"], [{"id": 103, "author": "me", "in_reply_to_id": 101}])
+        self.assertEqual({e["id"]: e["edit_delay_seconds"] for e in inline["edited"]}, {101: 1, 105: 14400})
+
+    def test_keeps_only_the_latest_review_with_a_body_per_reviewer(self):
+        reviews = self.summarize()["reviews"]
+
+        self.assertEqual(reviews["count"], 4)
+        self.assertEqual(reviews["reviewers"], ["alice", "copilot-pull-request-reviewer[bot]", "pod-review[bot]", "reviewer-bot[bot]"])
+        # 本文の無い 203（APPROVED）と null の 205 は数えず、alice は 202 が最新。
+        self.assertEqual([r["id"] for r in reviews["items"]], [207, 206, 202, 204])
+
+    def test_lists_general_comments_with_a_body(self):
+        issue = self.summarize()["issue_comments"]
+
+        self.assertEqual(issue["count"], 7)
+        self.assertNotIn(305, [c["id"] for c in issue["items"]])
+        self.assertEqual(issue["authors"], ["greptile-apps[bot]", "linear[bot]", "me", "pod-agent[bot]", "pod-review[bot]"])
+        by_id = {c["id"]: c for c in issue["items"]}
+        self.assertTrue(by_id[306]["by_viewer"])
+        self.assertFalse(by_id[301]["by_viewer"])
+        self.assertTrue(by_id[303]["looks_like_trigger"])
+        self.assertFalse(by_id[306]["looks_like_trigger"])
+        self.assertEqual(by_id[302]["edit_delay_seconds"], 2)
+        self.assertEqual([e["id"] for e in issue["edited"]], [302, 308, 301])
+
+    def test_any_summary_pointing_at_head_counts_as_responded(self):
+        # 新しいサマリー（302）は古いコミットを指し、古いサマリー（301）がその場で編集されて
+        # HEAD を指している。並び順に関係なく対応済み。
+        greptile = self.bot(self.summarize(), "greptile-apps[bot]")
+
+        self.assertEqual(greptile["sha_check"], "match")
+        self.assertEqual(greptile["reviewed_shas"], ["1111111aaaa", HEAD])
+
+    def test_extracts_the_sha_after_the_label_not_other_commit_urls(self):
+        # 301 はラベルより前に無関係な commit URL を含み、コミットタイトルに括弧がある。
+        summary = next(s for s in self.bot(self.summarize(), "greptile-apps[bot]")["summaries"] if s["id"] == 301)
+
+        self.assertEqual(summary["reviewed_sha"], HEAD)
+        self.assertTrue(summary["points_at_head"])
+
+    def test_lists_only_authors_that_write_review_summaries(self):
+        # pod-agent の結果通知と本文の無いレビュー（スレッドへの返信）、linear の linkback は載せない。
+        # 人のレビュー（alice）も、ラベルを書かない限り載せない。
+        authors = {b["author"] for b in self.summarize()["re_review"]["bots"]}
+
+        self.assertEqual(authors, {"greptile-apps[bot]", "reviewer-bot[bot]",
+                                   "copilot-pull-request-reviewer[bot]", "pod-review[bot]"})
+
+    def test_lists_a_human_whose_summary_carries_the_label(self):
+        bundle = copy.deepcopy(BUNDLE)
+        bundle["reviews"][1]["body"] = f"Last reviewed commit: [x](https://github.com/octo/widgets/commit/{HEAD})"
+
+        alice = self.bot(self.summarize(bundle), "alice")
+
+        self.assertEqual(alice["sha_check"], "match")
+
+    def test_uses_the_review_commit_id_when_the_body_has_no_sha(self):
+        # Copilot は本文に SHA を書かない。GitHub が記録した commit_id で判定する。
+        copilot = self.bot(self.summarize(), "copilot-pull-request-reviewer[bot]")
+
+        self.assertEqual(copilot["commit_check"], {"result": "match", "basis": "review_commit_id"})
+        self.assertEqual(copilot["review_commit_check"], "match")
+        self.assertEqual(copilot["sha_check"], "not_stated")
+        self.assertEqual(copilot["review_commit_ids"], [HEAD])
+
+    def test_reports_no_match_from_an_old_review_commit_id(self):
+        bot = self.bot(self.summarize(), "reviewer-bot[bot]")
+
+        self.assertEqual(bot["commit_check"], {"result": "no_match", "basis": "review_commit_id"})
+
+    def test_reports_unknown_without_a_commit_id_or_sha(self):
+        bundle = copy.deepcopy(BUNDLE)
+        for r in bundle["reviews"]:
+            r.pop("commit_id")
+
+        bot = self.bot(self.summarize(bundle), "reviewer-bot[bot]")
+
+        self.assertEqual(bot["commit_check"], {"result": "unknown", "basis": "none"})
+        self.assertEqual(bot["review_commit_check"], "none")
+
+    def test_reads_the_reviewed_sha_from_an_html_comment_not_head(self):
+        # 同じ HTML コメントの head= は拾わず、reviewed= を読む。
+        summary = next(s for s in self.bot(self.summarize(), "pod-review[bot]")["summaries"] if s["id"] == 308)
+
+        self.assertEqual(summary["reviewed_sha"], HEAD)
+
+    def test_reads_a_backquoted_sha_after_the_label_before_later_commit_urls(self):
+        # 同じ行の後ろにある commit URL ではなく、ラベル直後のバッククォートの SHA。
+        summary = next(s for s in self.bot(self.summarize(), "pod-review[bot]")["summaries"] if s["id"] == 207)
+
+        self.assertEqual(summary["reviewed_sha"], "2" * 40)
+        self.assertFalse(summary["points_at_head"])
+
+    def test_an_in_place_summary_at_head_counts_even_if_the_review_is_older(self):
+        # formal review（207）は古い commit のまま、その場で編集された一般コメント（308）が HEAD を指す。
+        pod = self.bot(self.summarize(), "pod-review[bot]")
+
+        self.assertEqual(pod["review_commit_check"], "no_match")
+        self.assertEqual(pod["sha_check"], "match")
+        self.assertEqual(pod["commit_check"], {"result": "match", "basis": "summary_sha"})
+
+    def test_matches_a_short_sha_by_prefix(self):
+        bundle = copy.deepcopy(BUNDLE)
+        bundle["issue_comments"][0]["body"] = "Last reviewed commit: [x](https://github.com/octo/widgets/commit/abcdef1)"
+
+        self.assertEqual(self.bot(self.summarize(bundle), "greptile-apps[bot]")["sha_check"], "match")
+
+    def test_reports_no_match_when_no_summary_points_at_head(self):
+        bundle = copy.deepcopy(BUNDLE)
+        bundle["issue_comments"] = [c for c in bundle["issue_comments"] if c["id"] != 301]
+
+        greptile = self.bot(self.summarize(bundle), "greptile-apps[bot]")
+
+        self.assertEqual(greptile["sha_check"], "no_match")
+        self.assertEqual(greptile["reviewed_shas"], ["1111111aaaa"])
+
+    def test_reports_not_stated_when_the_label_has_no_commit(self):
+        # 抽出できないのは「一致しない」ではなく「書かれていない」。check 2 に回す。
+        bot = self.bot(self.summarize(), "reviewer-bot[bot]")
+
+        self.assertEqual(bot["sha_check"], "not_stated")
+        self.assertEqual(bot["reviewed_shas"], [])
+        self.assertFalse(bot["summaries"][0]["points_at_head"])
+
+    def test_refuses_to_match_against_an_empty_head(self):
+        # HEAD が空だと、照合がすべて外れるか（実装によっては）すべて一致する。黙って続けない。
+        bundle = copy.deepcopy(BUNDLE)
+        bundle["pr"]["head_sha"] = ""
+
+        result = run(["bash", str(SUMMARIZE)], stdin=json.dumps(bundle))
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("head_sha is empty", result.stderr)
+
+    def test_refuses_an_empty_label(self):
+        # 空のラベルは本文のどこにでも一致し、無関係な commit URL を拾う。
+        result = run(["bash", str(SUMMARIZE), "--label", ""], stdin=json.dumps(BUNDLE))
+
+        self.assertEqual(result.returncode, 2)
+
+    def test_uses_a_custom_label(self):
+        bundle = copy.deepcopy(BUNDLE)
+        bundle["issue_comments"].append({
+            "id": 307, "html_url": "u", "created_at": "2026-01-01T18:00:00Z", "updated_at": "2026-01-01T18:00:00Z",
+            "user": {"login": "other-bot[bot]", "type": "Bot"},
+            "body": "Reviewed at (HEAD): [c](https://github.com/octo/widgets/commit/abcdef12)",
+        })
+
+        out = self.summarize(bundle, "--label", "Reviewed at (HEAD)")
+
+        self.assertEqual(out["re_review"]["labels"], ["Reviewed at (HEAD)"])
+        self.assertEqual(self.bot(out, "other-bot[bot]")["sha_check"], "match")
+        # 指定すると既定を置き換える。Greptile のサマリーにはこのラベルが無く、formal review も
+        # 出していないので、サマリーを書く作者として載らない。
+        self.assertNotIn("greptile-apps[bot]", [b["author"] for b in out["re_review"]["bots"]])
+
+    def test_accepts_several_labels(self):
+        out = self.summarize(None, "--label", "Last reviewed commit", "--label", "Reviewed at")
+
+        self.assertEqual(out["re_review"]["labels"], ["Last reviewed commit", "Reviewed at"])
+        self.assertEqual(self.bot(out, "greptile-apps[bot]")["sha_check"], "match")
+
+    def test_fails_on_input_that_is_not_a_bundle(self):
+        # fetch が失敗すると stdin は空になる。jq は空の入力で成功するので、明示的に失敗させる。
+        for stdin in ("", "\n  \n", "[]", "null", "{not json"):
+            with self.subTest(stdin=stdin):
+                result = run(["bash", str(SUMMARIZE)], stdin=stdin)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(result.stdout, "")
+
+    def test_leaves_out_pending_reviews(self):
+        # 自分の pending review は本文があっても submitted_at が null。再レビュー依頼（303）が
+        # あるときに時刻を比べると、null が fromdateiso8601 に渡って全体が落ちていた。
+        bundle = copy.deepcopy(BUNDLE)
+        bundle["reviews"] += [
+            {"id": 209, "submitted_at": None, "commit_id": HEAD, "user": {"login": "me", "type": "User"},
+             "state": "PENDING", "body": f"Last reviewed commit: [x](https://github.com/octo/widgets/commit/{HEAD})"},
+            {"id": 210, "submitted_at": "2026-01-01T20:00:00Z", "commit_id": HEAD,
+             "user": {"login": "draft-bot[bot]", "type": "Bot"}, "state": "PENDING", "body": "Draft summary."},
+        ]
+
+        out = self.summarize(bundle)
+
+        self.assertEqual(out["re_review"]["requested_at_source"], "detected")
+        self.assertEqual(out["reviews"]["count"], self.summarize()["reviews"]["count"])
+        self.assertNotIn("me", out["reviews"]["reviewers"])
+        self.assertNotIn("draft-bot[bot]", out["reviews"]["reviewers"])
+        authors = {b["author"] for b in out["re_review"]["bots"]}
+        self.assertNotIn("me", authors)
+        self.assertNotIn("draft-bot[bot]", authors)
+
+    def test_compares_activity_with_the_latest_detected_request(self):
+        re_review = self.summarize()["re_review"]
+
+        self.assertEqual(re_review["requested_at"], "2026-01-01T14:30:00Z")
+        self.assertEqual(re_review["requested_at_source"], "detected")
+        greptile = {s["id"]: s for s in self.bot(self.summarize(), "greptile-apps[bot]")["summaries"]}
+        self.assertTrue(greptile[301]["after_request"])
+        self.assertTrue(greptile[301]["edited"])
+        self.assertEqual(greptile[301]["edit_delay_seconds"], 32400)
+        review = self.bot(self.summarize(), "reviewer-bot[bot]")["summaries"][0]
+        self.assertEqual(review["source"], "review")
+        self.assertFalse(review["after_request"])
+        self.assertIsNone(review["updated_at"])
+
+    def test_requested_at_argument_overrides_the_detected_request(self):
+        out = self.summarize(None, "--requested-at", "2026-01-01T15:30:00Z")
+
+        self.assertEqual(out["re_review"]["requested_at_source"], "argument")
+        greptile = {s["id"]: s for s in self.bot(out, "greptile-apps[bot]")["summaries"]}
+        self.assertFalse(greptile[301]["after_request"])
+        self.assertTrue(greptile[302]["after_request"])
+
+    def test_rejects_a_malformed_requested_at(self):
+        result = run(["bash", str(SUMMARIZE), "--requested-at", "yesterday"], stdin=json.dumps(BUNDLE))
+
+        self.assertEqual(result.returncode, 2)
+
+    def test_leaves_requested_at_empty_without_a_trigger(self):
+        bundle = copy.deepcopy(BUNDLE)
+        bundle["issue_comments"] = [c for c in bundle["issue_comments"] if c["id"] != 303]
+
+        out = self.summarize(bundle)
+
+        self.assertIsNone(out["re_review"]["requested_at"])
+        self.assertEqual(out["re_review"]["requested_at_source"], "none")
+        self.assertIsNone(self.bot(out, "greptile-apps[bot]")["summaries"][0]["after_request"])
+
+    def test_names_deleted_accounts_ghost(self):
+        bundle = copy.deepcopy(BUNDLE)
+        bundle["inline_comments"][0]["user"] = None
+        bundle["review_threads"][0]["comments"]["nodes"][0]["author"] = None
+
+        out = self.summarize(bundle)
+
+        self.assertEqual(out["inline_comments"]["by_reviewer"]["ghost"], 1)
+        self.assertEqual(out["threads"][0]["root_author"], "ghost")
+
+    def test_maps_threads_to_ids_and_existing_replies(self):
+        threads = {t["thread_id"]: t for t in self.summarize()["threads"]}
+
+        first = threads["PRRT_1"]
+        self.assertEqual(first["root_comment_id"], 101)
+        self.assertEqual(first["root_author"], "reviewer-bot")
+        self.assertFalse(first["is_resolved"])
+        self.assertEqual(first["replies"], [{"comment_id": 103, "author": "me", "created_at": "2026-01-01T11:00:00Z", "body": "Fixed in 1234567."}])
+        self.assertFalse(first["comments_truncated"])
+        second = threads["PRRT_2"]
+        self.assertEqual(second["line"], 7)
+        self.assertTrue(second["is_outdated"])
+        self.assertTrue(second["comments_truncated"])
+
+
+class FetchTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="pr-review-data-test-")
+        base = Path(self.tmp.name)
+        self.bin = base / "bin"
+        self.bin.mkdir()
+        (self.bin / "gh").write_text(FAKE_GH)
+        os.chmod(self.bin / "gh", 0o755)
+        self.calls = base / "calls.txt"
+        self.calls.touch()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def fetch(self, pages, *args):
+        env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}",
+                   PR_PAGES=json.dumps(pages), GH_CALLS=str(self.calls))
+        return run(["bash", str(FETCH), *args], env=env)
+
+    def pages(self):
+        base = "repos/octo/widgets"
+        return {
+            f"{base}/pulls/12": [{"head": {"sha": HEAD}, "html_url": "https://github.com/octo/widgets/pull/12"}],
+            # 2 ページに分かれた応答を 1 つの配列に平らにすること。
+            f"{base}/pulls/12/comments": [[{"id": 1}, {"id": 2}], [{"id": 3}]],
+            f"{base}/pulls/12/reviews": [[{"id": 4}], [{"id": 5}]],
+            f"{base}/issues/12/comments": [[], [{"id": 6}]],
+            "user": [{"login": "me"}],
+            "graphql": [graphql_page(thread("T1", 1)), graphql_page(thread("T2", 2))],
+        }
+
+    def test_flattens_every_page_into_one_bundle(self):
+        result = self.fetch(self.pages(), "octo", "widgets", "12")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        bundle = json.loads(result.stdout)
+        self.assertEqual(bundle["pr"], {"owner": "octo", "repo": "widgets", "number": 12, "head_sha": HEAD,
+                                        "url": "https://github.com/octo/widgets/pull/12"})
+        self.assertEqual(bundle["viewer"], "me")
+        self.assertEqual([c["id"] for c in bundle["inline_comments"]], [1, 2, 3])
+        self.assertEqual([r["id"] for r in bundle["reviews"]], [4, 5])
+        self.assertEqual([c["id"] for c in bundle["issue_comments"]], [6])
+        # gh は `$endCursor` を受け取るクエリでだけ次のページを取る。
+        self.assertEqual([t["id"] for t in bundle["review_threads"]], ["T1", "T2"])
+
+    def test_output_feeds_the_summarizer(self):
+        fetched = self.fetch(self.pages(), "octo", "widgets", "12")
+        summary = run(["bash", str(SUMMARIZE)], stdin=fetched.stdout)
+
+        self.assertEqual(summary.returncode, 0, summary.stderr)
+        self.assertEqual(json.loads(summary.stdout)["inline_comments"]["count"], 3)
+
+    def test_fails_when_gh_fails(self):
+        pages = self.pages()
+        del pages["repos/octo/widgets/issues/12/comments"]
+
+        result = self.fetch(pages, "octo", "widgets", "12")
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+
+    def test_a_failed_fetch_fails_the_pipeline_without_pipefail(self):
+        # SKILL.md の書き方どおりのパイプライン。pipefail が無くても、終了コードは summarize のもの。
+        pages = self.pages()
+        del pages["repos/octo/widgets/issues/12/comments"]
+        env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}",
+                   PR_PAGES=json.dumps(pages), GH_CALLS=str(self.calls))
+
+        result = run(["bash", "-c", 'set +o pipefail; bash "$1" octo widgets 12 | bash "$2"', "-", str(FETCH), str(SUMMARIZE)], env=env)
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+
+    def test_rejects_arguments_that_are_not_names_or_numbers(self):
+        for args in (("octo", "widgets"), ("octo", "widgets", "12a"), ("octo/x", "widgets", "12"), ("octo", "$(id)", "12")):
+            with self.subTest(args=args):
+                self.assertEqual(self.fetch(self.pages(), *args).returncode, 2)
+        self.assertEqual(self.calls.read_text(), "")
+
+    def test_does_not_call_write_apis(self):
+        self.fetch(self.pages(), "octo", "widgets", "12")
+
+        for line in self.calls.read_text().splitlines():
+            with self.subTest(call=line):
+                self.assertNotIn("-X", line.split())
+                self.assertNotIn("--method", line.split())
+                self.assertNotIn("mutation", line)
+
+
+if __name__ == "__main__":
+    unittest.main()
