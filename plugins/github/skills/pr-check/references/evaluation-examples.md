@@ -65,4 +65,13 @@ Each example follows the analysis format in step 3 of [SKILL.md](../SKILL.md). T
 - **Future task**: No - propose creating an Issue
 - **Decision**: ⏭️ DEFER with a new Issue
 - **Reasoning**: Valid but out of scope for this PR; the Issue URL goes into the reply so the follow-up is tracked
+
+## Review Comment #8: Retry loop never gives up on a 4xx response (on an older commit)
+- **Category**: ⚠️ Issue
+- **Impact**: N/A - already fixed at the head. The comment was made on `1a2b3c4`; `git log 1a2b3c4..<head> -- src/client.py` shows `5d6e7f8` "fix(client): stop retrying on 4xx", whose diff returns early for 4xx in the same loop
+- **Cost**: N/A - nothing left to change
+- **Alignment**: N/A
+- **Future task**: N/A
+- **Decision**: ✔️ ALREADY ADDRESSED in `5d6e7f8`
+- **Reasoning**: The finding was valid for the commit it was made on, and the fix commit is in the head and covers it; the reply cites the commit so the reviewer can check it
 ```

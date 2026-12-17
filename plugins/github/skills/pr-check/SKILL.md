@@ -16,6 +16,10 @@ Check a PR's review comments and CI status, fix what should be fixed, and report
 
 If you don't understand which PR you should look into, ask user first.
 
+### Merged or closed PRs: evaluate and report only
+
+Read `pr.state` from the step 2 output before doing anything else with it. When it is `merged` or `closed`, run steps 2 to 3 (retrieval, the completeness check, and the evaluation) and then go straight to the step 8 report. Do not fix, commit, push, reply, resolve, or create Issues: the branch no longer ships anything, and a reply on a closed PR reaches no one who will act on it. Skip the question in step 3 that confirms the decisions before fixing, and skip steps 3.5 to 7. A finding that still needs a fix goes into the report as a proposal for an Issue or a new PR, with the finding, why it still holds on the current base branch (read the base branch, not the PR head), and the change you would make; create neither without the user asking for it.
+
 ## 2. Get review comments
 
 Reviews are stored in three separate places, and a comment you never retrieved cannot show up later in the evaluation, so skipping one silently drops findings.
@@ -26,7 +30,7 @@ Reviews are stored in three separate places, and a comment you never retrieved c
 | Review summaries | `pulls/{N}/reviews` | The body of an Approve / Request changes / Comment review |
 | General comments (issue comments) | `issues/{N}/comments` | Where many review bots post their summary |
 
-The scripts in `scripts/` retrieve all three (every page), plus the review threads, and summarize them as JSON. Resolve `scripts/` to an absolute path from the absolute path of this SKILL.md (the installed skill the host loaded), not relative to the target repository's working directory. Run the pipeline and show its output before evaluating anything:
+The scripts in `scripts/` retrieve all three (every page), plus the review threads, the PR's state, and the CI results on its head, and summarize them as JSON. Resolve `scripts/` to an absolute path from the absolute path of this SKILL.md (the installed skill the host loaded), not relative to the target repository's working directory. Run the pipeline and show its output before evaluating anything:
 
 ```bash
 bash "<absolute-path-to-this-skill>/scripts/fetch-pr-review-data.sh" {owner} {repo} {PR_NUMBER} \
@@ -35,15 +39,33 @@ bash "<absolute-path-to-this-skill>/scripts/fetch-pr-review-data.sh" {owner} {re
 
 The host comes from gh: for GitHub Enterprise, prefix both commands with `GH_HOST=<host>`. If the fetch fails, the pipeline exits non-zero (the summarize script rejects empty input, so this holds without `pipefail`); stop and report the error, and do not evaluate a partial retrieval. The output has these keys:
 
-- `inline_comments`: `count`, `reviewers`, `by_reviewer`, `edited`, `replies`, `github_actions_count`, and `items` (newest first; `via_github_actions` marks comments from GitHub Actions)
-- `reviews`: `count` (reviewers with a non-empty summary), `reviewers`, and `items` (the latest summary per reviewer, newest first)
-- `issue_comments`: `count`, `authors`, `edited`, and `items` (newest first, with `edit_delay_seconds`, `by_viewer`, and `looks_like_trigger`)
+- `pr`: `owner`, `repo`, `number`, `head_sha`, `url`, `state` (`open` / `closed` / `merged`), `draft`, `merged_at`, `closed_at`
+- `ci`: the checks on the PR head: `head_sha`, `count`, `by_result`, and `items` (failures first), each with `name`, `kind` (`check_run` or `status`), `id`, `app`, `status`, `conclusion`, `result` (`fail` / `cancel` / `pending` / `skipping` / `pass`), `url`, `started_at`, `completed_at`
+- `inline_comments`: `count`, `root_count` (comments that start a thread; the rest are replies), `reviewers`, `by_reviewer`, `edited`, `replies`, `github_actions_count`, and `items` (newest first, with `commit_id` and `original_commit_id`; `via_github_actions` marks comments from GitHub Actions)
+- `reviews`: `count` (reviewers with a non-empty summary), `reviewers`, `items` (the latest summary per reviewer, newest first, with `commit_id`), and `earlier` (every older non-empty summary of each reviewer, newest first, same fields)
+- `issue_comments`: `count`, `authors`, `edited`, and `items` (newest first, with `edit_delay_seconds`, `by_viewer`, `looks_like_trigger`, and `trigger_with_text`)
 - `threads`: review threads with `thread_id`, `root_comment_id`, `is_resolved`, and the `replies` in each
 - `re_review`: material for deciding whether each bot has re-reviewed (see below)
 
 Many review bots (Greptile, for example) post their review summary as an issue comment, not as a review. Zero results under `reviews` therefore does not mean there is no review summary; do not report "no review summary" until `issue_comments` is also empty.
 
 `gh pr view [PR_NUMBER] --comments` is fine as a human-readable overview, but it does not replace the scripts; the counts in step 2.5 come from their output.
+
+### Check CI
+
+`ci.items` lists the checks on the PR head: check runs (GitHub Actions and other apps on the Checks API) and commit statuses (CI that reports through the Statuses API). For every check whose `result` is `fail` or `cancel`, read why it failed before evaluating anything:
+
+- `app: github-actions`: the check run `id` is the job ID. Read the failed steps with `gh run view --job <id> --log-failed -R <owner>/<repo>`; for GitHub Enterprise, prefix it with `GH_HOST=<host>` as in the pipeline above.
+- Any other check: open its `url` (the CI's own page for the run). If the log cannot be reached, say so in the report instead of guessing the cause.
+
+Then classify each failed check:
+
+| Cause | Examples | In step 3 |
+| --- | --- | --- |
+| **Defect in the change** | A failing test, a lint or type error, a build the change broke, a policy check the change violates | ✅ Evaluate as a finding ("CI failure") |
+| Transient or infrastructure failure | A lost runner, a network or registry timeout, a rate limit, a run cancelled by a newer run or a concurrency group, an outage of an external service | ❌ Not evaluated; reported in step 8 with the check URL |
+
+When the log does not settle which it is, evaluate it. Do not rerun a check yourself (a rerun is visible to others); propose it in the report. A `pending` check is reported by name; do not wait for it. `ci.count: 0` means no check ran on the head, so report "no checks", not "CI passed".
 
 ### Classify issue comments before evaluating them
 
@@ -53,21 +75,22 @@ Issue comments mix review feedback with a lot of unrelated traffic. Retrieve all
 | --- | --- | --- |
 | **Review feedback** | Review bot summaries, review-style findings or questions from humans | ✅ Evaluate |
 | Bot trigger commands | `@<bot> review`, slash commands that start an agent or a review | ❌ Not evaluated, but its timestamp is the latest re-review request |
+| Bot trigger commands with a policy | A trigger command on the first line followed by lines a person wrote, such as `/pod agent run /pr-check` followed by "do not fix the naming finding" (`trigger_with_text: true` flags the candidates) | ❌ Not evaluated as a finding, but read as a policy that the evaluation in step 3 follows |
 | Automated notices and linkbacks | Issue tracker links, CI / deploy notices, dependency bot announcements | ❌ Not evaluated |
 | Conversation | Progress updates, merge discussion, chat | ❌ Not evaluated, unless it contains a request |
 
-When in doubt, evaluate it; looking at one comment too many is cheaper than dropping a finding. Record the count and the reason for every excluded comment in the step 2.5 report instead of dropping them silently. `looks_like_trigger` only flags one-line comments that start with `@` or `/`; classify them yourself.
+When in doubt, evaluate it; looking at one comment too many is cheaper than dropping a finding. Record the count and the reason for every excluded comment in the step 2.5 report instead of dropping them silently. `looks_like_trigger` only flags one-line comments that start with `@` or `/`, and `trigger_with_text` flags multi-line comments whose first line looks like that; classify them yourself.
 
 ### Important filtering rules:
 
 1. **Minimized comments are automatically filtered out** - these are hidden/outdated
-2. **Only the LATEST review from each reviewer is shown** - older reviews are ignored
+2. **Only the LATEST review from each reviewer is counted and evaluated** - older reviews are in `reviews.earlier` and are read only to fill in findings the latest one omits (see "Fill in findings the latest summary omits" in step 2.5)
 3. **Focus on inline comments for specific actionable issues**
 4. **Evaluate the findings listed in a summary the same way as inline comments** - this covers review bodies and the summaries bots post as issue comments. Do not treat a summary as one overall remark; each finding listed in it is evaluated on its own (counted in step 2.5)
 5. **Comments sorted by newest first** - most recent feedback takes priority
 6. **Decide whether a bot has re-reviewed by commit first** - the review's `commit_id`, then the SHA in the summary; `updated_at` is only supporting evidence; see below
 
-What gets filtered out: comments with a `minimized_reason` field (hidden by GitHub), old reviews superseded by newer ones from the same reviewer, empty review bodies, and bot comments from GitHub Actions (unless relevant; they stay in `items` with `via_github_actions: true` so you can decide).
+What gets filtered out: comments with a `minimized_reason` field (hidden by GitHub), empty review bodies, and bot comments from GitHub Actions (unless relevant; they stay in `items` with `via_github_actions: true` so you can decide).
 
 ### Has the bot re-reviewed? Do not decide by `created_at` alone
 
@@ -107,7 +130,13 @@ Reviews from `pulls/{N}/reviews` have no `updated_at`, only `submitted_at` (`sou
 
 ## 2.5. Verify completeness
 
-Before evaluating, complete this checklist and report the results. The counts here are what step 3 is checked against. Take them from the script output: `inline_comments.count` / `reviewers` / `by_reviewer` / `edited`, `reviews.count` / `reviewers`, `issue_comments.count` / `authors` / `edited`, and `re_review`.
+Before evaluating, complete this checklist and report the results. The counts here are what step 3 is checked against. Take them from the script output: `pr.state`, `ci`, `inline_comments.count` / `root_count` / `reviewers` / `by_reviewer` / `edited`, `threads[].is_resolved`, `reviews.count` / `reviewers`, `issue_comments.count` / `authors` / `edited`, and `re_review`.
+
+### Count inline comments by thread
+
+The unit for inline comments is the thread: `inline_comments.root_count` comments start a thread, and the others are replies in one. Read the replies together with their root. A reply counts as a finding of its own only when it raises something new (a reviewer's follow-up question or an objection to the outcome); add those to the count and name them. Replies that report an outcome or acknowledge it are not findings.
+
+Count every thread, resolved or not, so the count matches `root_count`, and report how many are resolved. Resolving a thread does not show that its finding was handled (bots and people resolve threads for other reasons), so step 3 evaluates resolved threads too; see "Resolved threads" there.
 
 ### Count the findings listed in summaries
 
@@ -115,6 +144,18 @@ Read every review summary and every issue comment classified as review feedback,
 
 - When the same finding also exists as an inline comment, evaluate it through the inline comment and record it as "duplicate of an inline comment" in the summary breakdown instead of dropping it silently.
 - When a summary states its own count (for example "Low-severity findings (3)"), compare it with your count. If they differ, reread the summary for a finding you missed.
+
+### Fill in findings the latest summary omits
+
+A latest summary sometimes says it left out findings it had already posted, giving a count but no details (pod-review writes 「投稿済みの指摘と同じなので再掲を省いた指摘: N 件」). Reading only the latest summary drops those findings, so fill them in:
+
+1. Take the omitted count the summary states, and the severity breakdown if it gives one (for example 「低 4 件（同 0 件）」: 4 low findings at this head, none newly posted).
+2. Look for those findings, newest first, in the same reviewer's inline comments and earlier summaries: `reviews.earlier` with the same `author`, and older entries by the same author in `issue_comments.items`.
+3. A finding found as an inline comment is evaluated through that comment and recorded as "duplicate of an inline comment". A finding found only in an earlier summary counts as a finding that appears only in a summary, marked "filled in from" the earlier summary (review `id` or comment URL), and is evaluated like the others.
+4. An earlier summary may itself have omitted findings it posted before; when a candidate is only named as omitted there, repeat items 2 and 3 of this list from that summary.
+5. Stop when the stated count is accounted for. When the earlier summaries hold more candidates than the count (some were fixed since), choose by what the latest summary still says exists at this head (severity counts, the files it lists, the topics its overview names), and check each candidate against the current code. If you cannot account for the whole count, record the remainder as "omitted, not identified" and do not invent findings.
+
+Findings the summary says it never posted (for example ones its own verification step rejected) have no text anywhere; note their number, but do not count them. In the report, write how you counted the filled-in findings: the count the summary stated, which earlier summaries you read, and what you matched on.
 
 ### Report format
 
@@ -124,9 +165,11 @@ Read the "Comment Retrieval Verification" template in [report-templates.md](refe
 
 Evaluate every review comment counted in step 2.5 yourself, whatever priority the reviewer gave it. The number of findings you evaluate must match step 2.5; a mismatch means one was dropped:
 
-- Inline comments and review summaries: every one verified in step 2.5 (11 inline comments verified means 11 evaluated).
+- Inline comments: every thread counted in step 2.5, resolved or not (11 threads means 11 evaluated), plus each reply counted as a finding of its own.
+- Review summaries: every one verified in step 2.5 is read, and the findings in it are evaluated one by one, as duplicates of inline comments or as findings that exist only in a summary (below). A summary is not one more item on top of its findings.
 - General comments: the number classified as review feedback. Do not evaluate bot trigger commands or automated notices, and make sure the excluded count and reasons are in the report.
-- Findings listed in summaries: the number of findings that exist only in a summary. Evaluating a summary as a single item does not make the counts match.
+- Findings listed in summaries: the number of findings that exist only in a summary, including the ones filled in from earlier summaries. Evaluating a summary as a single item does not make the counts match.
+- CI failures: the failed checks classified as a defect in the change.
 
 **IMPORTANT**: The category (🔴 critical, ⚠️ issue, 💡 suggestion) is just a label from the reviewer. Your decision must be based ONLY on:
 - Actual impact on code quality
@@ -147,6 +190,20 @@ Never end with only "will fix in a separate PR"; every deferral has either a URL
 
 An Issue body can quote the reviewer's text, so write it to a file as "Text passed to commands" in [runtime.md](../../references/runtime.md) describes, and pass it with `gh issue create --body-file <file>`.
 
+**ALREADY ADDRESSED**: the finding was valid for the commit it was made on, and the current head already fixes it (a later commit fixed it, or the code was rewritten). Choose it when nothing is left to change in this PR, and back it with evidence you checked yourself, not the reviewer's or the PR author's word. In a checkout of the repository that has `pr.head_sha` (if it is missing, `git fetch origin "pull/<N>/head"` fetches it, on GitHub Enterprise too), find one of:
+
+- The commit that fixed it: look through `git log <commit>..<head_sha> -- <path>`, where `<commit>` is the inline comment's `original_commit_id`, or for a summary the review's `commit_id` or the commit the summary says it reviewed, and confirm that the diff addresses this finding.
+- The place in the current code (`path:line` at `head_sha`) that shows the problem no longer exists.
+
+If neither holds up, the finding is not addressed; decide FIX NOW, DEFER, or SKIP as usual. A finding that was wrong from the start is SKIP, not ALREADY ADDRESSED.
+
+**Resolved threads**: evaluate them as well, because resolving a thread does not show that its finding was handled.
+
+- A resolved thread that already has a reply reporting an outcome (a decision with its fix commit, reason, or tracking URL): carry that decision over, marked "reported earlier", after checking that it still holds at the head (the fix commit is in the head and addresses the finding; the tracking URL exists). An earlier fix counts as ALREADY ADDRESSED, since nothing is left to change in this run; a SKIP or DEFER keeps its decision. If it no longer holds, evaluate the thread from scratch.
+- A resolved thread without such a reply: evaluate it like an open one. Step 7 does not reopen or reply to it unless this run fixes it (FIX NOW); every other decision on it goes only into the step 8 report.
+
+**Policies in trigger comments**: general comments classified as "bot trigger commands with a policy" carry decisions a person already made about the findings (fix this one, leave that one, keep the change minimal). Apply them: when a policy settles a finding, the decision follows it and the reasoning cites the comment URL. When two policies disagree, the newer one wins. A policy may name a finding that no longer exists at the head; say so rather than apply it. If a policy leaves unfixed a finding you judge to be a real defect, do not override the policy silently; raise the conflict in the question at the end of this step (for a merged or closed PR, in the step 8 report).
+
 ### For EACH review comment, analyze and report:
 
 1. **What the issue is**: Clearly describe the problem or suggestion
@@ -161,24 +218,24 @@ An Issue body can quote the reviewer's text, so write it to a file as "Text pass
     - Judge the conclusion ("so the token leaks") by where the value at issue comes from, and whether any untrusted party among those who can set it (end users, external services, whoever changes the configuration, the PR author, model output) can reach it
     - If the facts are right but the scenario cannot happen, the decision is SKIP, and the reason goes into the reply in step 7
 4. **Future task check** (required for deferral): Is there a pending task or open issue that addresses this? If not, should an Issue be created?
-5. **Your decision**: Fix now / Defer to Task X or Issue #N / Defer with a new Issue / Skip entirely
+5. **Your decision**: Fix now / Already addressed (with the fix commit or the code location) / Defer to Task X or Issue #N / Defer with a new Issue / Skip entirely
 6. **Reasoning**: Explain WHY based on the assessment above (never cite the category as a reason)
 
-Read [evaluation-examples.md](references/evaluation-examples.md) for seven example analyses in this format (fix now, defer to a task, skip a false positive, skip a scenario that cannot happen, defer with a new Issue).
+Read [evaluation-examples.md](references/evaluation-examples.md) for eight example analyses in this format (fix now, defer to a task, skip a false positive, skip a scenario that cannot happen, defer with a new Issue, already addressed).
 
 ### Present your analysis BEFORE making changes
 
 After evaluating all comments, present your complete analysis to the user with:
-- **Count summary**: "Evaluated X findings: Y critical, Z issues, W suggestions"
+- **Count summary**: "Evaluated X findings: Y critical, Z issues, W suggestions"; also give the number per decision (FIX NOW, ALREADY ADDRESSED, DEFER, SKIP)
 - Summary table of all issues with your decisions
 - Which fixes you'll implement
 - Which you'll defer or skip and why, and the Issues you propose to create
 
 **Verification before proceeding**:
-- Confirm: "I have evaluated all [count] inline comments, [count] review summaries, [count] general comments classified as review feedback ([count] not evaluated), and [count] findings that appear only in summaries, as verified in step 2.5"
+- Confirm: "I have evaluated all [count] inline threads ([count] resolved) and [count] replies raising new findings, [count] review summaries, [count] general comments classified as review feedback ([count] not evaluated), [count] findings that appear only in summaries ([count] filled in from earlier summaries), and [count] CI failures, as verified in step 2.5"
 - If counts don't match, stop and go back to retrieve missing comments
 
-**Then ask the user to confirm the decisions with the question tool before proceeding with fixes** (`AskUserQuestion` in Claude Code; see [runtime.md](../../references/runtime.md)). Text written earlier in the same turn may not be shown while the question is open, so put the count summary, each finding's proposed decision, and the Issues you propose to create in the question and the option descriptions. Do not end the turn with a question in prose.
+For a merged or closed PR, stop here and go to step 8 (see step 1). Otherwise, **ask the user to confirm the decisions with the question tool before proceeding with fixes** (`AskUserQuestion` in Claude Code; see [runtime.md](../../references/runtime.md)). Text written earlier in the same turn may not be shown while the question is open, so put the count summary, each finding's proposed decision, and the Issues you propose to create in the question and the option descriptions. Do not end the turn with a question in prose.
 
 ## 3.5. Propose preventive updates
 
@@ -222,12 +279,19 @@ After the push, report the outcome of every finding evaluated in step 3 back on 
 
 ### Inline comment threads
 
-Reply to each evaluated inline comment thread with its decision and then resolve it by following steps 3–6 of the [pr-reply skill](../pr-reply/SKILL.md), using the evaluation from step 3 of this run. Threads you decided not to fix (SKIP, and DEFER with the URL of the Issue or task that tracks it) are resolved too, after a reply that gives the reason. A DEFER without such a URL (step 3, rule 4) gets a reply with the reason but stays unresolved, and goes into the step 8 report. Do not reply again to threads that already have a reply reporting this evaluation's outcome (see "Check for existing replies"); resolve them if they are still unresolved, except a DEFER without a tracking URL. A thread whose only replies are questions or acknowledgments still gets the outcome reply.
+Reply to each evaluated inline comment thread with its decision and then resolve it by following steps 3–6 of the [pr-reply skill](../pr-reply/SKILL.md), using the evaluation from step 3 of this run. Threads you did not fix in this run (ALREADY ADDRESSED with its fix commit or code location, SKIP, and DEFER with the URL of the Issue or task that tracks it) are resolved too, after a reply that gives the evidence or the reason. A DEFER without such a URL (step 3, rule 4) gets a reply with the reason but stays unresolved, and goes into the step 8 report. Do not reply again to threads that already have a reply reporting this evaluation's outcome (see "Check for existing replies"); resolve them if they are still unresolved, except a DEFER without a tracking URL. A thread whose only replies are questions or acknowledgments still gets the outcome reply. Threads that were already resolved get a reply only when this run fixed them (see "Resolved threads" in step 3).
 
 ### Findings without an inline thread
 
-Review summaries and general comments have no reply thread and cannot be resolved. Report the outcome of every finding that appears only in a summary or a general comment (counted in step 2.5), including the ones you did not fix, in **a single PR comment** by following step 5e of the [pr-reply skill](../pr-reply/SKILL.md). That step checks the PR for outcomes already reported, so rerunning pr-check, or running pr-reply after it, does not post them again. Confirm the comment body with the question tool before posting, together with the thread replies.
+Review summaries, general comments, and CI failures have no reply thread and cannot be resolved. Report the outcome of every finding that appears only in a summary or a general comment, and of every CI failure evaluated as a finding (counted in step 2.5), including the ones you did not fix, in **a single PR comment** by following step 5e of the [pr-reply skill](../pr-reply/SKILL.md). That step checks the PR for outcomes already reported, so rerunning pr-check, or running pr-reply after it, does not post them again. Confirm the comment body with the question tool before posting, together with the thread replies.
 
 ## 8. Final report
 
-Report to the user what was fixed (with commit SHAs), what was skipped and why, and what was deferred with its Issue or task URL. List separately every deferred finding without an Issue (step 3, rule 4), with its thread URL (left unresolved), the reason it was deferred, and why no Issue was created, so that nothing deferred is left untracked.
+Report to the user what was fixed (with commit SHAs), what was already addressed (with the fix commit or code location), what was skipped and why, and what was deferred with its Issue or task URL. List separately every deferred finding without an Issue (step 3, rule 4), with its thread URL (left unresolved), the reason it was deferred, and why no Issue was created, so that nothing deferred is left untracked.
+
+Also report:
+
+- CI: failed checks not evaluated because the failure was transient or in the infrastructure, with each check's URL and the cause you read in the log (propose a rerun; do not rerun), and checks still pending.
+- How you counted the findings filled in from earlier summaries (step 2.5), and the policies from trigger comments you followed, with their URLs.
+- Decisions on threads that were already resolved and were not replied to (step 3, "Resolved threads").
+- For a merged or closed PR (step 1): the evaluation only, plus the findings that still need a fix as proposals for an Issue or a new PR. Nothing was changed or posted.

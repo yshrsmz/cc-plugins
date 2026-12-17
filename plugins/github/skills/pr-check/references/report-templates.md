@@ -9,8 +9,19 @@ Create a summary table like this before evaluating:
 ```
 ## Comment Retrieval Verification
 
+### PR State:
+- State: open / merged / closed (merged or closed: evaluate and report only, see step 1)
+- Head: [sha]
+
+### CI on the Head:
+- Checks: X (fail: X, cancel: X, pending: X, skipping: X, pass: X) / no checks
+- Failed checks:
+  - [name] ([url]): defect in the change → evaluated / transient or infrastructure ([cause from the log]) → not evaluated / log unreachable
+- Pending: [names / none]
+
 ### Inline Comments Retrieved:
-- Total count: X comments
+- Total count: X comments (threads: X, of which resolved: X; replies: X)
+- Replies raising a new finding: X [list / none]
 - Reviewers: [list all reviewer names including bots]
 - Breakdown by reviewer:
   - Copilot: X comments
@@ -28,6 +39,7 @@ Create a summary table like this before evaluating:
 - **Evaluated as review feedback: X** [author and comment / none]
 - **Not evaluated: X** (with reasons)
   - Bot trigger commands: X
+  - Bot trigger commands with a policy: X (the policies are listed below)
   - Automated notices and linkbacks: X
   - Conversation: X
 - Edited (updated_at != created_at): [author with created / updated / none]
@@ -35,11 +47,19 @@ Create a summary table like this before evaluating:
 Check that total retrieved = evaluated + not evaluated (a difference means a comment was left unclassified).
 
 ### Findings Listed in Summaries:
-- Total: X (duplicates of inline comments: X, only in a summary: X)
+- Total: X (duplicates of inline comments: X, only in a summary: X, of which filled in from earlier summaries: X)
 - Breakdown by summary:
   - reviewer-bot (review, submitted_at): X [list headings] / count stated by the summary: N ✅/❌ matches
   - other-bot[bot] (general comment): X [list headings] / count stated by the summary: none
   - etc.
+- Omitted by the latest summary as already posted: N stated
+  - Filled in from: [earlier review id or comment URL] - [headings] (matched on: [title / file / severity])
+  - Found as inline comments: X
+  - Omitted, not identified: X
+  - Never posted by the bot (not counted): X
+
+### Policies From Trigger Comments:
+- [comment URL]: [policy, one line each] / none
 
 ### Cross-check with review summaries:
 - Review summary claimed: "X comments" ✅/❌ Matches actual count
@@ -58,8 +78,10 @@ Check that total retrieved = evaluated + not evaluated (a difference means a com
 - [ ] Retrieved all inline comments
 - [ ] Retrieved all review summaries (`pulls/{N}/reviews`)
 - [ ] Retrieved all general comments (`issues/{N}/comments`) - bot review summaries land here
+- [ ] Checked the PR state and read the log of every failed check
 - [ ] Classified general comments as review feedback or not evaluated, with counts and reasons for the excluded ones
 - [ ] Counted the findings listed in summaries one by one and compared them with any count the summary states
+- [ ] Filled in the findings the latest summary omitted, from the same reviewer's earlier summaries
 - [ ] Counted and verified comment counts
 - [ ] Listed all reviewers (humans AND bots)
 - [ ] Checked `updated_at` on each comment to spot in-place re-reviews
