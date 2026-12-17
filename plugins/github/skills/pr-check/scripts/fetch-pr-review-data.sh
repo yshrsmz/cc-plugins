@@ -6,12 +6,14 @@
 # （chmod はしない。bash に渡して実行する）
 #
 # 取得するもの:
-#   - pulls/{N}             … head SHA と URL
+#   - pulls/{N}             … head SHA、URL、状態（open / closed / merged）
 #   - pulls/{N}/comments    … インラインコメント
 #   - pulls/{N}/reviews     … レビューサマリー
 #   - issues/{N}/comments   … 一般コメント（多くのレビューボットがサマリーをここに書く）
 #   - reviewThreads（GraphQL）… スレッドの node ID（resolve 用）と、スレッド内の全コメント
 #   - user                  … 実行しているアカウントの login（報告済みの結果を探すため）
+#   - commits/{head}/check-runs … head の check run（GitHub Actions などの Checks API）
+#   - commits/{head}/status     … head の commit status（Checks API を使わない外部の CI）
 #
 # ホストは gh の設定に従う。GitHub Enterprise では GH_HOST=<host> を付けて実行する。
 #
@@ -57,6 +59,15 @@ gh api "${base}/pulls/${pr}/reviews?per_page=100" --paginate --slurp > "$work/re
 gh api "${base}/issues/${pr}/comments?per_page=100" --paginate --slurp > "$work/issue.json"
 gh api user > "$work/viewer.json"
 
+# CI は PR の head に対する結果を取る。check-runs は既定（filter=latest）で名前ごとに最新の 1 件を返す。
+head_sha="$(jq -r '.head.sha // ""' "$work/pull.json")"
+if ! [[ "$head_sha" =~ ^[0-9a-f]{40}$ ]]; then
+  echo "PR の head SHA を取得できませんでした: ${head_sha:-（空）}" >&2
+  exit 1
+fi
+gh api "${base}/commits/${head_sha}/check-runs?per_page=100" --paginate --slurp > "$work/check_runs.json"
+gh api "${base}/commits/${head_sha}/status?per_page=100" --paginate --slurp > "$work/status.json"
+
 # スレッド内のコメントは 100 件まで取る。それを超えたスレッドは totalCount で分かるので、
 # summarize 側で comments_truncated を立てる。
 gh api graphql --paginate --slurp \
@@ -98,17 +109,25 @@ jq -n \
   --slurpfile issue "$work/issue.json" \
   --slurpfile threads "$work/threads.json" \
   --slurpfile viewer "$work/viewer.json" \
+  --slurpfile check_runs "$work/check_runs.json" \
+  --slurpfile status "$work/status.json" \
   '{
     pr: {
       owner: $owner,
       repo: $repo,
       number: $number,
       head_sha: ($pull[0].head.sha // ""),
-      url: $pull[0].html_url
+      url: $pull[0].html_url,
+      state: (if $pull[0].merged_at != null then "merged" else $pull[0].state end),
+      draft: ($pull[0].draft // false),
+      merged_at: $pull[0].merged_at,
+      closed_at: $pull[0].closed_at
     },
     viewer: $viewer[0].login,
     inline_comments: ($inline[0] | add // []),
     reviews: ($reviews[0] | add // []),
     issue_comments: ($issue[0] | add // []),
-    review_threads: [$threads[0][].data.repository.pullRequest.reviewThreads.nodes[]]
+    review_threads: [$threads[0][].data.repository.pullRequest.reviewThreads.nodes[]],
+    check_runs: [$check_runs[0][].check_runs[]],
+    statuses: [$status[0][].statuses[]]
   }'
