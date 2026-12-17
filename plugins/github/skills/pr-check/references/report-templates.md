@@ -78,10 +78,10 @@ Check that total retrieved = evaluated + not evaluated (a difference means a com
 - [ ] Retrieved all inline comments
 - [ ] Retrieved all review summaries (`pulls/{N}/reviews`)
 - [ ] Retrieved all general comments (`issues/{N}/comments`) - bot review summaries land here
-- [ ] Checked the PR state and read the log of every failed check
+- [ ] Checked the PR state and read the log of every failed check (a log that could not be reached counts when the report names the check and says the log was unreachable)
 - [ ] Classified general comments as review feedback or not evaluated, with counts and reasons for the excluded ones
 - [ ] Counted the findings listed in summaries one by one and compared them with any count the summary states
-- [ ] Filled in the findings the latest summary omitted, from the same reviewer's earlier summaries
+- [ ] Filled in the findings the latest summary omitted, from the same reviewer's earlier summaries (a remainder that could not be identified counts when it is recorded as "omitted, not identified" with its count)
 - [ ] Counted and verified comment counts
 - [ ] Listed all reviewers (humans AND bots)
 - [ ] Checked `updated_at` on each comment to spot in-place re-reviews
