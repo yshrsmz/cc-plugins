@@ -46,7 +46,7 @@ Run the pr-check scripts. Resolve `../pr-check/scripts/` to an absolute path fro
 out="$(mktemp -d)"
 bash "<absolute-path-to-pr-check>/scripts/fetch-pr-review-data.sh" {owner} {repo} {PR_NUMBER} \
   | bash "<absolute-path-to-pr-check>/scripts/summarize-pr-review-data.sh" > "$out/summary.json"
-jq -f "<absolute-path-to-pr-check>/scripts/overview.jq" "$out/summary.json"
+jq -f "<absolute-path-to-pr-check>/scripts/overview.jq" "$out/summary.json" > "$out/overview.json"
 ```
 
 If the pipeline exits non-zero, the fetch failed; stop and report the error. The overview leaves out the bodies; read them from `summary.json` by id as "Read a large output through the overview" in pr-check step 2 describes. Use these keys of `summary.json`:

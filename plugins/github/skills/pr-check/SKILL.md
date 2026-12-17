@@ -30,33 +30,33 @@ Reviews are stored in three separate places, and a comment you never retrieved c
 | Review summaries | `pulls/{N}/reviews` | The body of an Approve / Request changes / Comment review |
 | General comments (issue comments) | `issues/{N}/comments` | Where many review bots post their summary |
 
-The scripts in `scripts/` retrieve all three (every page), plus the review threads, the PR's state, and the CI results on its head, and summarize them as JSON. Resolve `scripts/` to an absolute path from the absolute path of this SKILL.md (the installed skill the host loaded), not relative to the target repository's working directory. Write the output to a file in a new temporary directory outside the repository, then show its overview before evaluating anything:
+The scripts in `scripts/` retrieve all three (every page), plus the review threads, the PR's state, and the CI results on its head, and summarize them as JSON. Resolve `scripts/` to an absolute path from the absolute path of this SKILL.md (the installed skill the host loaded), not relative to the target repository's working directory. Write the output to a file in a new temporary directory outside the repository (the host's scratch directory, if it names one), then write its overview and read the overview in full before evaluating anything:
 
 ```bash
 out="$(mktemp -d)"
 bash "<absolute-path-to-this-skill>/scripts/fetch-pr-review-data.sh" {owner} {repo} {PR_NUMBER} \
   | bash "<absolute-path-to-this-skill>/scripts/summarize-pr-review-data.sh" > "$out/summary.json"
-jq -f "<absolute-path-to-this-skill>/scripts/overview.jq" "$out/summary.json"
+jq -f "<absolute-path-to-this-skill>/scripts/overview.jq" "$out/summary.json" > "$out/overview.json"
 ```
 
-The host comes from gh: for GitHub Enterprise, prefix both commands of the pipeline with `GH_HOST=<host>`. If the fetch fails, the pipeline exits non-zero (the summarize script rejects empty input, so this holds without `pipefail`); stop and report the error, and do not evaluate a partial retrieval. Reuse `summary.json` for the rest of the run; run the pipeline again only when you need comments posted since.
+The host comes from gh: for GitHub Enterprise, prefix both commands of the pipeline with `GH_HOST=<host>`. If the fetch fails, the pipeline exits non-zero (the summarize script rejects empty input, so this holds without `pipefail`); stop and report the error, and do not evaluate a partial retrieval. gh may print hints on stderr (for example about `gh event listen`); they are not errors, so judge the run by the exit status. Reuse `summary.json` for the rest of the run; run the pipeline again only when you need comments posted since.
 
 `summary.json` has these keys:
 
 - `pr`: `owner`, `repo`, `number`, `head_sha`, `url`, `state` (`open` / `closed` / `merged`), `draft`, `merged_at`, `closed_at`
-- `participants`: one entry per reviewer, with the `logins` it appeared under and its counts of `inline_threads`, `inline_replies`, `reviews` (including earlier ones), and `issue_comments` (see "One reviewer under several logins" below)
+- `participants`: one entry per author of any retrieved comment (reviewers, but also the PR author and bots that fix the PR), with the `logins` it appeared under and its counts of `inline_threads`, `inline_replies`, `reviews` (including earlier ones), and `issue_comments` (see "One reviewer under several logins" below)
 - `ci`: the checks on the PR head: `head_sha`, `count`, `by_result`, and `items` (failures first), each with `name`, `kind` (`check_run` or `status`), `id`, `app`, `status`, `conclusion`, `result` (`fail` / `cancel` / `pending` / `skipping` / `pass`), `url`, `started_at`, `completed_at`
 - `inline_comments`: `count`, `root_count` (comments that start a thread; the rest are replies), `reviewers`, `by_reviewer`, `edited`, `replies`, `github_actions_count`, and `items` (newest first, with `author`, `reviewer`, `commit_id`, `original_commit_id`, `head_line`, `original_line`, `thread_id`, and `is_outdated`; `via_github_actions` marks comments from GitHub Actions)
 - `reviews`: `count` (reviewers with a non-empty summary), `reviewers`, `items` (the latest summary per reviewer, newest first, with `author`, `reviewer`, and `commit_id`), and `earlier` (every older non-empty summary of each reviewer, newest first, same fields)
 - `issue_comments`: `count`, `authors`, `edited`, and `items` (newest first, with `author`, `reviewer`, `edit_delay_seconds`, `by_viewer`, `looks_like_trigger`, and `trigger_with_text`)
-- `threads`: review threads with `thread_id`, `root_comment_id`, `root_author`, `root_reviewer`, `path`, `head_line`, `original_line`, `original_commit_id`, `is_resolved`, `is_outdated`, and the `replies` in each
+- `threads`: review threads with `thread_id`, `root_comment_id`, `root_author`, `root_reviewer`, `path`, `head_line`, `original_line`, `original_commit_id`, `is_resolved`, `is_outdated`, `root_body`, and the `replies` in each (with `comment_id`, `author`, `created_at`, and `body`)
 - `re_review`: material for deciding whether each bot has re-reviewed (see below)
 
 `line` (in `inline_comments.items` and `threads`) is `head_line` when it is not null and `original_line` otherwise; it is for display and for matching comments to threads. To find where a comment points at the head, use `head_line` and `is_outdated` (see "Outdated threads" in step 3).
 
 ### Read a large output through the overview
 
-The overview (`overview.jq`) keeps every count and list in `summary.json` but replaces each body with its first line (`first_line`, HTML comments removed) and its length (`body_chars`). Take the counts and the candidates for classification from the overview, then read the bodies from `summary.json` by id, one item or one reviewer at a time:
+The overview (`overview.jq`) keeps the counts and lists in `summary.json` but replaces each body with its first line (`first_line`, HTML comments removed) and its length (`body_chars`). Three keys differ in shape: `ci.not_passing` lists only the checks whose `result` is `fail`, `cancel`, or `pending` (instead of `ci.items`); `inline_comments` has `edited_count` instead of the `edited` list and no `items` or `replies`; and each thread has `reply_count` and `reply_authors` instead of `replies`. Read those lists, and every body, from `summary.json`. Take the counts and the candidates for classification from the overview, then read the bodies by id, one item or one reviewer at a time:
 
 ```bash
 jq '.threads[] | select(.thread_id == "<thread_id>")' "$out/summary.json"
@@ -71,7 +71,7 @@ jq -r '.inline_comments.items[] | select(.reviewer == "<reviewer>") | "\(.id) \(
 
 ### One reviewer under several logins
 
-A bot can appear under a different login in each place. Copilot writes its inline comments as `Copilot` and its reviews as `copilot-pull-request-reviewer[bot]`, and the GraphQL API drops the `[bot]` suffix. The summarize script groups these: `author` (and `root_author`, `replies[].author`) is the REST login, and `reviewer` (and `root_reviewer`, `re_review.bots[].author`) is the name it counts under. `inline_comments.reviewers` / `by_reviewer`, `reviews.items` (the latest summary per reviewer), `participants`, and `re_review.bots` all use `reviewer`, and their `logins` list the logins behind it.
+A bot can appear under a different login in each place. Copilot writes its inline comments as `Copilot` and its reviews as `copilot-pull-request-reviewer[bot]`, and the GraphQL API drops the `[bot]` suffix. The summarize script groups these: `author` (and `root_author`, `replies[].author`) is the REST login, and `reviewer` (and `root_reviewer`, `re_review.bots[].author`) is the name it counts under. `inline_comments.reviewers` / `by_reviewer`, `reviews.items` (the latest summary per reviewer), `participants`, and `re_review.bots` all use `reviewer`, and their `logins` list the logins behind it. `re_review.bots[].logins` lists only the logins that wrote summaries, so for Copilot it holds the review login alone, while `participants` also shows `Copilot`.
 
 - Count and report per `reviewer`, and name its logins in the breakdown, so that one bot is not reported as two reviewers.
 - The script knows only the aliases GitHub itself creates. If another bot posts under two logins in the same role, report them as one reviewer and say which logins you merged and why; do not merge two bots just because their names look alike.
@@ -159,7 +159,7 @@ Reviews from `pulls/{N}/reviews` have no `updated_at`, only `submitted_at` (`sou
 
 ## 2.5. Verify completeness
 
-Before evaluating, complete this checklist and report the results. The counts here are what step 3 is checked against. Take them from the script output (the overview carries all of them): `pr.state`, `ci`, `participants`, `inline_comments.count` / `root_count` / `reviewers` / `by_reviewer` / `edited`, `threads[].is_resolved` / `is_outdated`, `reviews.count` / `reviewers`, `issue_comments.count` / `authors` / `edited`, and `re_review`.
+Before evaluating, complete this checklist and report the results. The counts here are what step 3 is checked against. Take them from the script output (the overview carries the counts; the lists it reshapes, such as `inline_comments.edited`, come from `summary.json`): `pr.state`, `ci`, `participants`, `inline_comments.count` / `root_count` / `reviewers` / `by_reviewer` / `edited`, `threads[].is_resolved` / `is_outdated`, `reviews.count` / `reviewers`, `issue_comments.count` / `authors` / `edited`, and `re_review`.
 
 ### Count inline comments by thread
 
@@ -220,7 +220,7 @@ A "suggestion" with high impact and low cost should be fixed. An "issue" that's 
 
 - A two-level scale (for example "issue" and "nit") maps onto ⚠️ issue and 💡 suggestion.
 - When an inline comment carries no label but the reviewer's summary lists it with one, use the summary's. Copilot's review summary links each finding to its inline comment (`#discussion_r<comment id>`) next to an image whose alt text gives the severity (`Medium severity`); match on the comment id.
-- When a summary counts its findings per severity (for example 「低 4 件」), your per-category count of that reviewer's findings must agree with it; a difference means a finding was dropped or mapped onto the wrong row.
+- When a summary counts its findings per severity (for example 「中 1 件、低 4 件」), compare it with your per-category count of the findings that summary covers: its own findings and the ones filled in for it (see "Fill in findings the latest summary omits"). Findings from earlier rounds that the summary no longer counts are not part of the comparison. A difference means a finding was dropped or mapped onto the wrong row.
 - The mapping changes only the label. It never decides FIX NOW, DEFER, or SKIP.
 
 **DEFERRAL RULE**: Deferring means leaving a valid finding unfixed in this PR (fix later, out of scope for this PR). You can ONLY defer a finding when its follow-up is **tracked somewhere the reviewer can see**. Before deciding to defer:
