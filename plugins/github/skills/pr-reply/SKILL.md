@@ -20,16 +20,17 @@ If you don't understand which PR you should look into, ask user first.
 
 Review the conversation history to find the `pr-check` evaluation results. Extract the following for each evaluated comment:
 
-- **Decision**: FIX NOW / SKIP / DEFER
+- **Decision**: FIX NOW / ALREADY ADDRESSED / SKIP / DEFER
 - **File path and line number**
 - **Author**
 - **Comment body** (for matching)
 - **What was fixed** (for FIX NOW items)
 - **Commit hash** that addressed the fix (for FIX NOW items)
+- **Evidence** that the head already fixes it: the fix commit or the code location (for ALREADY ADDRESSED items)
 - **Skip/Defer reason** (for SKIP/DEFER items)
 - **Issue or task URL** that tracks the follow-up (for DEFER items)
 
-Also collect the findings that have no inline thread (counted in pr-check step 2.5): those listed only in a review summary, and those in any general comment classified as review feedback, whether a bot or a human wrote it. Record the comment each came from (author and heading, or a short quote for a comment without headings) and the same fields as above.
+Also collect the findings that have no inline thread (counted in pr-check step 2.5): those listed only in a review summary (including the ones filled in from earlier summaries), those in any general comment classified as review feedback, whether a bot or a human wrote it, and the CI failures evaluated as findings. Record the comment each came from (author and heading, or a short quote for a comment without headings) and the same fields as above.
 
 **CRITICAL**: If `pr-check` results are NOT found in the current conversation, STOP and ask the user to either:
 1. Run `pr-check` first, or
@@ -70,6 +71,7 @@ For each comment evaluated in `pr-check`, match it to its corresponding review t
 |---|------|------|--------|----------|--------|--------|
 | 1 | path/to/file.kt | 42 | reviewer1 | FIX NOW | abc1234 | Reply + Resolve |
 | 2 | path/to/file.kt | 100 | reviewer1 | SKIP | - | Reply + Resolve |
+| 6 | path/to/file.kt | 120 | reviewer1 | ALREADY ADDRESSED | def5678 | Reply + Resolve |
 | 3 | path/to/other.kt | 15 | reviewer2 | DEFER (#123) | - | Reply + Resolve |
 | 4 | path/to/other.kt | 30 | reviewer2 | DEFER (no Issue) | - | Reply only (left unresolved) |
 | 5 | (summary) reviewer-bot: "Heading" | - | reviewer-bot | SKIP | - | PR comment |
@@ -77,9 +79,9 @@ For each comment evaluated in `pr-check`, match it to its corresponding review t
 
 ### Verify before proceeding:
 
-- [ ] All FIX NOW comments are mapped to a commit hash
+- [ ] All FIX NOW comments are mapped to a commit hash, and all ALREADY ADDRESSED comments to a fix commit or a code location
 - [ ] All threads have valid thread IDs for resolve operations
-- [ ] Already-resolved threads are identified (will be skipped), and threads that already have a reply are identified (no new reply; resolve only if still unresolved and not a DEFER without an Issue or task URL)
+- [ ] Already-resolved threads are identified (will be skipped, except those this run fixed, which get the fix reply), and threads that already have a reply are identified (no new reply; resolve only if still unresolved and not a DEFER without an Issue or task URL)
 - [ ] Every DEFER item has an Issue or task URL, or is listed as deferred without an Issue for the summary
 - [ ] Comment count matches the pr-check evaluation count
 
@@ -107,6 +109,10 @@ Fixed in {commit_short_hash}.
 gh api repos/{owner}/{repo}/pulls/{PR_NUMBER}/comments/{comment_id}/replies -F body=@<file containing the reply>
 ```
 
+### a2. ALREADY ADDRESSED — Reply with the evidence:
+
+Body: `Already addressed in {commit_short_hash}.` followed by a 1-line summary of how that commit fixes it, or, when no single commit fixed it, `Already addressed at the head: {path}:{line} {1-line summary}.` Posted with the same command as a.
+
 ### b. SKIP — Reply with reason:
 
 Body: `Skipped: {reason why this was skipped}`, posted with the same command as a.
@@ -117,7 +123,7 @@ Body: `Deferred: {reason}. Tracked in {Issue or task URL}.`, posted with the sam
 
 If the finding has no Issue or task URL (one could not be created, or creating one needed a judgment call), write the reason without the "Tracked in" sentence, do not resolve the thread, and list the finding under "Deferred without an Issue" in the summary.
 
-### d. Resolve the thread (after a, b, or c with a tracking URL):
+### d. Resolve the thread (after a, a2, b, or c with a tracking URL):
 
 ```bash
 gh api graphql -f query='
@@ -144,10 +150,11 @@ gh pr comment {PR_NUMBER} --body-file <file containing the comment>
 ### Rules:
 
 - **FIX NOW**: Reply with commit hash and fix summary, then resolve the thread
+- **ALREADY ADDRESSED**: Reply with the fix commit or the code location, then resolve the thread
 - **SKIP**: Reply with skip reason, then resolve the thread
 - **DEFER with a tracking URL**: Reply with defer reason and the URL of the Issue or task that tracks it, then resolve the thread. Never reply only "will fix in a separate PR"
 - **DEFER without a tracking URL**: Reply with defer reason and why no Issue was created. Do NOT resolve; list it under "Deferred without an Issue"
-- **Already resolved**: Skip entirely (note in summary)
+- **Already resolved**: Skip entirely (note in summary), unless this run fixed it (FIX NOW): then reply with the fix commit and leave it resolved
 - **Already replied**: Do not reply again; resolve the thread if it is still unresolved, except a DEFER without a tracking URL (note in summary)
 - **Execution order**: Process one comment at a time (reply first, then resolve unless it is a DEFER without a tracking URL)
 - **Error handling**: Report failures but continue with remaining comments
@@ -159,10 +166,10 @@ After all operations complete, present a summary:
 ```
 ## Reply & Resolve Summary
 
-- Replied and resolved: X comments (FIX NOW: A, SKIP: B, DEFER with a tracking URL: C)
+- Replied and resolved: X comments (FIX NOW: A, ALREADY ADDRESSED: D, SKIP: B, DEFER with a tracking URL: C)
 - Replied and left unresolved: U comments (DEFER without a tracking URL)
 - Already replied, resolved without a new reply: Y comments
-- Already resolved: Z comments (skipped)
+- Already resolved: Z comments (skipped; replied with the fix commit because this run fixed them: F)
 - Findings without an inline thread reported in a PR comment: V findings (already reported earlier, not posted again: R)
 - Failed: W comments (list details if any)
 
