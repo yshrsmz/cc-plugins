@@ -9,7 +9,7 @@
 # options:
 #   --label <text>         ボットがサマリーに書く「レビューしたコミット」のラベル。繰り返して
 #                          指定でき、指定すると既定を置き換える。既定は "Last reviewed commit"
-#                          （Greptile）と "レビューした head"（peer-review）。`<label>: `<sha>`` か
+#                          （Greptile）と "レビューした head"（review-agent）。`<label>: `<sha>`` か
 #                          `<label>: ... commit/<sha>` の形から SHA を取り出す。HTML コメントの
 #                          `reviewed=<sha>` はラベルに関係なく読む
 #   --requested-at <time>  最新の再レビュー依頼の時刻（例: 2026-01-02T03:04:05Z）。

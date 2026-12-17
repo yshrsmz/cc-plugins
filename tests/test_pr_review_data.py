@@ -89,7 +89,7 @@ class SummarizeTests(unittest.TestCase):
         reviews = self.summarize()["reviews"]
 
         self.assertEqual(reviews["count"], 4)
-        self.assertEqual(reviews["reviewers"], ["alice", "copilot-pull-request-reviewer[bot]", "peer-review[bot]", "reviewer-bot[bot]"])
+        self.assertEqual(reviews["reviewers"], ["alice", "copilot-pull-request-reviewer[bot]", "review-agent[bot]", "reviewer-bot[bot]"])
         # 本文の無い 203（APPROVED）と null の 205 は数えず、alice は 202 が最新。
         self.assertEqual([r["id"] for r in reviews["items"]], [207, 206, 202, 204])
         self.assertEqual(reviews["items"][0]["commit_id"], "2" * 40)
@@ -121,7 +121,7 @@ class SummarizeTests(unittest.TestCase):
 
         self.assertEqual(issue["count"], 8)
         self.assertNotIn(305, [c["id"] for c in issue["items"]])
-        self.assertEqual(issue["authors"], ["greptile-apps[bot]", "linear[bot]", "me", "patch-agent[bot]", "peer-review[bot]"])
+        self.assertEqual(issue["authors"], ["greptile-apps[bot]", "linear[bot]", "me", "review-agent[bot]", "worker-agent[bot]"])
         by_id = {c["id"]: c for c in issue["items"]}
         self.assertTrue(by_id[306]["by_viewer"])
         self.assertFalse(by_id[301]["by_viewer"])
@@ -158,12 +158,12 @@ class SummarizeTests(unittest.TestCase):
         self.assertTrue(summary["points_at_head"])
 
     def test_lists_only_authors_that_write_review_summaries(self):
-        # patch-agent の結果通知と本文の無いレビュー（スレッドへの返信）、linear の linkback は載せない。
+        # worker-agent の結果通知と本文の無いレビュー（スレッドへの返信）、linear の linkback は載せない。
         # 人のレビュー（alice）も、ラベルを書かない限り載せない。
         authors = {b["author"] for b in self.summarize()["re_review"]["bots"]}
 
         self.assertEqual(authors, {"greptile-apps[bot]", "reviewer-bot[bot]",
-                                   "copilot-pull-request-reviewer[bot]", "peer-review[bot]"})
+                                   "copilot-pull-request-reviewer[bot]", "review-agent[bot]"})
 
     def test_lists_a_human_whose_summary_carries_the_label(self):
         bundle = copy.deepcopy(BUNDLE)
@@ -199,24 +199,24 @@ class SummarizeTests(unittest.TestCase):
 
     def test_reads_the_reviewed_sha_from_an_html_comment_not_head(self):
         # 同じ HTML コメントの head= は拾わず、reviewed= を読む。
-        summary = next(s for s in self.bot(self.summarize(), "peer-review[bot]")["summaries"] if s["id"] == 308)
+        summary = next(s for s in self.bot(self.summarize(), "review-agent[bot]")["summaries"] if s["id"] == 308)
 
         self.assertEqual(summary["reviewed_sha"], HEAD)
 
     def test_reads_a_backquoted_sha_after_the_label_before_later_commit_urls(self):
         # 同じ行の後ろにある commit URL ではなく、ラベル直後のバッククォートの SHA。
-        summary = next(s for s in self.bot(self.summarize(), "peer-review[bot]")["summaries"] if s["id"] == 207)
+        summary = next(s for s in self.bot(self.summarize(), "review-agent[bot]")["summaries"] if s["id"] == 207)
 
         self.assertEqual(summary["reviewed_sha"], "2" * 40)
         self.assertFalse(summary["points_at_head"])
 
     def test_an_in_place_summary_at_head_counts_even_if_the_review_is_older(self):
         # formal review（207）は古い commit のまま、その場で編集された一般コメント（308）が HEAD を指す。
-        pod = self.bot(self.summarize(), "peer-review[bot]")
+        review = self.bot(self.summarize(), "review-agent[bot]")
 
-        self.assertEqual(pod["review_commit_check"], "no_match")
-        self.assertEqual(pod["sha_check"], "match")
-        self.assertEqual(pod["commit_check"], {"result": "match", "basis": "summary_sha"})
+        self.assertEqual(review["review_commit_check"], "no_match")
+        self.assertEqual(review["sha_check"], "match")
+        self.assertEqual(review["commit_check"], {"result": "match", "basis": "summary_sha"})
 
     def test_matches_a_short_sha_by_prefix(self):
         bundle = copy.deepcopy(BUNDLE)
