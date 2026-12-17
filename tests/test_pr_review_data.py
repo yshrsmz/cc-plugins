@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "plugins/github/skills/pr-check/scripts"
 FETCH = SCRIPTS / "fetch-pr-review-data.sh"
 SUMMARIZE = SCRIPTS / "summarize-pr-review-data.sh"
+OVERVIEW = SCRIPTS / "overview.jq"
 BUNDLE = json.loads((ROOT / "tests/fixtures/pr-review-data/bundle.json").read_text())
 HEAD = BUNDLE["pr"]["head_sha"]
 
@@ -512,6 +513,67 @@ class SummarizeTests(unittest.TestCase):
         self.assertEqual(participants["me"]["inline_replies"], 1)
         # alice は最新のサマリー 202 と以前の 201 を書いた。インラインのスレッドは 105。
         self.assertEqual((participants["alice"]["reviews"], participants["alice"]["inline_threads"]), (2, 1))
+
+
+class OverviewTests(unittest.TestCase):
+    def overview(self, bundle=None):
+        summary = run(["bash", str(SUMMARIZE)], stdin=json.dumps(bundle or BUNDLE))
+        self.assertEqual(summary.returncode, 0, summary.stderr)
+        result = run(["jq", "-f", str(OVERVIEW)], stdin=summary.stdout)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(summary.stdout), json.loads(result.stdout)
+
+    def test_drops_every_body(self):
+        def keys(value):
+            if isinstance(value, dict):
+                for k, v in value.items():
+                    yield k
+                    yield from keys(v)
+            elif isinstance(value, list):
+                for v in value:
+                    yield from keys(v)
+
+        _, overview = self.overview()
+
+        self.assertFalse({"body", "root_body"} & set(keys(overview)))
+
+    def test_copies_the_counts_from_the_summary(self):
+        summary, overview = self.overview()
+
+        self.assertEqual(overview["inline_comments"]["count"], summary["inline_comments"]["count"])
+        self.assertEqual(overview["inline_comments"]["root_count"], summary["inline_comments"]["root_count"])
+        self.assertEqual(overview["reviews"]["count"], summary["reviews"]["count"])
+        self.assertEqual(overview["issue_comments"]["count"], summary["issue_comments"]["count"])
+        self.assertEqual(overview["participants"], summary["participants"])
+        self.assertEqual(len(overview["threads"]), len(summary["threads"]))
+        self.assertEqual([r["id"] for r in overview["reviews"]["earlier"]],
+                         [r["id"] for r in summary["reviews"]["earlier"]])
+
+    def test_shows_the_first_line_without_html_comments_and_the_length(self):
+        bundle = copy.deepcopy(BUNDLE)
+        bundle["reviews"][5]["body"] = "<!-- overview\nv2 -->\n\n### Changes recommended\n\nDetails"
+
+        _, overview = self.overview(bundle)
+
+        review = next(r for r in overview["reviews"]["items"] if r["id"] == 206)
+        self.assertEqual(review["first_line"], "### Changes recommended")
+        self.assertEqual(review["body_chars"], len(bundle["reviews"][5]["body"]))
+
+    def test_keeps_the_thread_location_and_state(self):
+        _, overview = self.overview()
+
+        outdated = next(t for t in overview["threads"] if t["thread_id"] == "PRRT_2")
+        self.assertEqual((outdated["head_line"], outdated["original_line"], outdated["is_outdated"]), (None, 7, True))
+        first = next(t for t in overview["threads"] if t["thread_id"] == "PRRT_1")
+        self.assertEqual((first["reply_count"], first["reply_authors"]), (1, ["me"]))
+
+    def test_lists_only_checks_that_did_not_pass(self):
+        summary, overview = self.overview()
+
+        expected = [c["name"] for c in summary["ci"]["items"] if c["result"] in ("fail", "cancel", "pending")]
+        self.assertTrue(expected)
+        self.assertEqual([c["name"] for c in overview["ci"]["not_passing"]], expected)
+        self.assertEqual(overview["ci"]["by_result"], summary["ci"]["by_result"])
 
 
 class FetchTests(unittest.TestCase):

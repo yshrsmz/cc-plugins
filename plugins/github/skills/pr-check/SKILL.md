@@ -30,14 +30,18 @@ Reviews are stored in three separate places, and a comment you never retrieved c
 | Review summaries | `pulls/{N}/reviews` | The body of an Approve / Request changes / Comment review |
 | General comments (issue comments) | `issues/{N}/comments` | Where many review bots post their summary |
 
-The scripts in `scripts/` retrieve all three (every page), plus the review threads, the PR's state, and the CI results on its head, and summarize them as JSON. Resolve `scripts/` to an absolute path from the absolute path of this SKILL.md (the installed skill the host loaded), not relative to the target repository's working directory. Run the pipeline and show its output before evaluating anything:
+The scripts in `scripts/` retrieve all three (every page), plus the review threads, the PR's state, and the CI results on its head, and summarize them as JSON. Resolve `scripts/` to an absolute path from the absolute path of this SKILL.md (the installed skill the host loaded), not relative to the target repository's working directory. Write the output to a file in a new temporary directory outside the repository, then show its overview before evaluating anything:
 
 ```bash
+out="$(mktemp -d)"
 bash "<absolute-path-to-this-skill>/scripts/fetch-pr-review-data.sh" {owner} {repo} {PR_NUMBER} \
-  | bash "<absolute-path-to-this-skill>/scripts/summarize-pr-review-data.sh"
+  | bash "<absolute-path-to-this-skill>/scripts/summarize-pr-review-data.sh" > "$out/summary.json"
+jq -f "<absolute-path-to-this-skill>/scripts/overview.jq" "$out/summary.json"
 ```
 
-The host comes from gh: for GitHub Enterprise, prefix both commands with `GH_HOST=<host>`. If the fetch fails, the pipeline exits non-zero (the summarize script rejects empty input, so this holds without `pipefail`); stop and report the error, and do not evaluate a partial retrieval. The output has these keys:
+The host comes from gh: for GitHub Enterprise, prefix both commands of the pipeline with `GH_HOST=<host>`. If the fetch fails, the pipeline exits non-zero (the summarize script rejects empty input, so this holds without `pipefail`); stop and report the error, and do not evaluate a partial retrieval. Reuse `summary.json` for the rest of the run; run the pipeline again only when you need comments posted since.
+
+`summary.json` has these keys:
 
 - `pr`: `owner`, `repo`, `number`, `head_sha`, `url`, `state` (`open` / `closed` / `merged`), `draft`, `merged_at`, `closed_at`
 - `participants`: one entry per reviewer, with the `logins` it appeared under and its counts of `inline_threads`, `inline_replies`, `reviews` (including earlier ones), and `issue_comments` (see "One reviewer under several logins" below)
@@ -49,6 +53,21 @@ The host comes from gh: for GitHub Enterprise, prefix both commands with `GH_HOS
 - `re_review`: material for deciding whether each bot has re-reviewed (see below)
 
 `line` (in `inline_comments.items` and `threads`) is `head_line` when it is not null and `original_line` otherwise; it is for display and for matching comments to threads. To find where a comment points at the head, use `head_line` and `is_outdated` (see "Outdated threads" in step 3).
+
+### Read a large output through the overview
+
+The overview (`overview.jq`) keeps every count and list in `summary.json` but replaces each body with its first line (`first_line`, HTML comments removed) and its length (`body_chars`). Take the counts and the candidates for classification from the overview, then read the bodies from `summary.json` by id, one item or one reviewer at a time:
+
+```bash
+jq '.threads[] | select(.thread_id == "<thread_id>")' "$out/summary.json"
+jq -r '.reviews.items[], .reviews.earlier[] | select(.id == <id>) | .body' "$out/summary.json"
+jq -r '.issue_comments.items[] | select(.id == <id>) | .body' "$out/summary.json"
+jq -r '.inline_comments.items[] | select(.reviewer == "<reviewer>") | "\(.id) \(.path):\(.line)\n\(.body)\n"' "$out/summary.json"
+```
+
+- Read in full every body that step 2.5 and step 3 depend on. The first line only tells you where a body is; it is not enough to classify a comment or to count the findings in a summary. A one-line trigger command is the exception, because its first line is the whole text.
+- When one body is too long to read at once (a summary of several thousand characters), read it in parts (`| sed -n '1,200p'`, then the next range) instead of cutting it short.
+- If the tool truncated what it showed (a cut-off notice, or the output saved to a file instead of shown), the part you did not see has not been read. Read the rest before counting; never take a count from truncated output.
 
 ### One reviewer under several logins
 
@@ -140,7 +159,7 @@ Reviews from `pulls/{N}/reviews` have no `updated_at`, only `submitted_at` (`sou
 
 ## 2.5. Verify completeness
 
-Before evaluating, complete this checklist and report the results. The counts here are what step 3 is checked against. Take them from the script output: `pr.state`, `ci`, `participants`, `inline_comments.count` / `root_count` / `reviewers` / `by_reviewer` / `edited`, `threads[].is_resolved` / `is_outdated`, `reviews.count` / `reviewers`, `issue_comments.count` / `authors` / `edited`, and `re_review`.
+Before evaluating, complete this checklist and report the results. The counts here are what step 3 is checked against. Take them from the script output (the overview carries all of them): `pr.state`, `ci`, `participants`, `inline_comments.count` / `root_count` / `reviewers` / `by_reviewer` / `edited`, `threads[].is_resolved` / `is_outdated`, `reviews.count` / `reviewers`, `issue_comments.count` / `authors` / `edited`, and `re_review`.
 
 ### Count inline comments by thread
 
