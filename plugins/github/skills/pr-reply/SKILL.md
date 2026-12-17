@@ -141,7 +141,7 @@ Summaries and general comments have no reply thread and cannot be resolved, so r
 
 Before writing the comment, check whether an outcome was already reported, so that rerunning this skill or running it after pr-check does not post the same report twice. Fetch the general comments posted by the account you are using: run the pipeline from step 3 again (it reflects comments posted since), and read the entries of `issue_comments.items[]` with `by_viewer: true` (`created_at`, `url`, `body`).
 
-Leave out every finding whose outcome one of those comments already reports with the same decision and the same fix commit, reason, or tracking URL. A finding whose decision or details changed since then is reported again. Post only the remaining findings, and skip the comment when none remain (note the skipped findings in the summary). Skip this step entirely when there are no findings without an inline thread.
+Leave out every finding whose outcome one of those comments already reports with the same decision and the same fix commit, reason, or tracking URL. A finding reported as FIX NOW whose decision is now ALREADY ADDRESSED with that same fix commit counts as already reported (the next run sees the earlier fix as already addressed). Any other finding whose decision or details changed since then is reported again. Post only the remaining findings, and skip the comment when none remain (note the skipped findings in the summary). Skip this step entirely when there are no findings without an inline thread.
 
 ```bash
 gh pr comment {PR_NUMBER} --body-file <file containing the comment>
