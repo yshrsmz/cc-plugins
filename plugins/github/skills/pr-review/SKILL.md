@@ -95,12 +95,12 @@ PR #<number>: <title>
 
 **重要: `gh api` の `--field` は `comments` 配列を正しく扱えない（文字列として送信され 422 エラーになる）。必ず JSON ファイル + `--input` 方式を使うこと。**
 
-1. Bash の `cat > <scratchpad>/pr-review.json << 'EOF'` で JSON ファイルを作成する。置き場所はセッションの scratchpad にする（無ければ `mktemp -d` で作ったディレクトリ）。`/tmp` 直下の固定名は、並行するセッションどうしで上書きし合う
+1. JSON ファイルを、[runtime.md](../../references/runtime.md) の「Text passed to commands」のとおりに作成する（指摘は PR の差分を引用しうる）。置き場所はセッションの scratchpad にする（無ければ `mktemp -d` で作ったディレクトリ）。`/tmp` 直下の固定名は、並行するセッションどうしで上書きし合う
 2. `gh api ... --input <scratchpad>/pr-review.json` で投稿する
 
-```bash
-# 1. JSON ファイルを作成
-cat > <scratchpad>/pr-review.json << 'EOF'
+`<scratchpad>/pr-review.json` に書く内容:
+
+```json
 {
   "commit_id": "<head_commit_sha>",
   "body": "<総合コメント>",
@@ -114,9 +114,9 @@ cat > <scratchpad>/pr-review.json << 'EOF'
     }
   ]
 }
-EOF
+```
 
-# 2. 投稿
+```bash
 gh api repos/{owner}/{repo}/pulls/{number}/reviews \
   --method POST \
   --input <scratchpad>/pr-review.json \
