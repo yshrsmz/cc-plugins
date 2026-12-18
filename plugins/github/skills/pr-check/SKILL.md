@@ -35,8 +35,8 @@ The scripts in `scripts/` retrieve all three (every page), plus the review threa
 ```bash
 out="$(mktemp -d)"
 bash "<absolute-path-to-this-skill>/scripts/fetch-pr-review-data.sh" {owner} {repo} {PR_NUMBER} \
-  | bash "<absolute-path-to-this-skill>/scripts/summarize-pr-review-data.sh" > "$out/summary.json"
-jq -f "<absolute-path-to-this-skill>/scripts/overview.jq" "$out/summary.json" > "$out/overview.json"
+  | bash "<absolute-path-to-this-skill>/scripts/summarize-pr-review-data.sh" > "$out/summary.json" \
+  && jq -f "<absolute-path-to-this-skill>/scripts/overview.jq" "$out/summary.json" > "$out/overview.json"
 ```
 
 The host comes from gh: for GitHub Enterprise, prefix both commands of the pipeline with `GH_HOST=<host>`. If the fetch fails, the pipeline exits non-zero (the summarize script rejects empty input, so this holds without `pipefail`); stop and report the error, and do not evaluate a partial retrieval. gh may print hints on stderr (for example about `gh event listen`); they are not errors, so judge the run by the exit status. Reuse `summary.json` for the rest of the run; run the pipeline again only when you need comments posted since.

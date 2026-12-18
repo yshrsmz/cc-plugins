@@ -682,6 +682,45 @@ class FetchTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(result.stdout, "")
 
+    def documented_block(self, skill_md, placeholder):
+        # SKILL.md の取得のコードブロック（overview.jq を呼ぶもの）を、そのまま実行できる形にする。
+        text = (ROOT / skill_md).read_text()
+        block = next(b.split("\n", 1)[1] for b in text.split("```bash")[1:] if "overview.jq" in b.split("```")[0])
+        block = block.split("```")[0]
+        return (block.replace('out="$(mktemp -d)"', "")
+                .replace(placeholder, str(SCRIPTS.parent))
+                .replace("{owner} {repo} {PR_NUMBER}", "octo widgets 12"))
+
+    def run_documented_block(self, skill_md, placeholder, pages):
+        out = Path(self.tmp.name) / "out"
+        out.mkdir()
+        env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}", out=str(out),
+                   PR_PAGES=json.dumps(pages), GH_CALLS=str(self.calls))
+        result = run(["bash", "-c", "set +o pipefail\n" + self.documented_block(skill_md, placeholder)], env=env)
+        return result, out
+
+    def test_the_documented_block_stops_before_the_overview_when_the_fetch_fails(self):
+        # jq は空の入力でも成功する。fetch が失敗したら overview を作らず、ブロック全体を失敗にする。
+        pages = self.pages()
+        del pages["repos/octo/widgets/issues/12/comments"]
+
+        for skill_md, placeholder in (("plugins/github/skills/pr-check/SKILL.md", "<absolute-path-to-this-skill>"),
+                                      ("plugins/github/skills/pr-reply/SKILL.md", "<absolute-path-to-pr-check>")):
+            with self.subTest(skill_md=skill_md):
+                result, out = self.run_documented_block(skill_md, placeholder, pages)
+
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse((out / "overview.json").exists())
+                (out / "summary.json").unlink(missing_ok=True)
+                out.rmdir()
+
+    def test_the_documented_block_writes_the_overview(self):
+        result, out = self.run_documented_block(
+            "plugins/github/skills/pr-check/SKILL.md", "<absolute-path-to-this-skill>", self.pages())
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads((out / "overview.json").read_text())["pr"]["number"], 12)
+
     def test_rejects_arguments_that_are_not_names_or_numbers(self):
         for args in (("octo", "widgets"), ("octo", "widgets", "12a"), ("octo/x", "widgets", "12"), ("octo", "$(id)", "12")):
             with self.subTest(args=args):
