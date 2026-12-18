@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "plugins/github/skills/pr-check/scripts"
 FETCH = SCRIPTS / "fetch-pr-review-data.sh"
 SUMMARIZE = SCRIPTS / "summarize-pr-review-data.sh"
+OVERVIEW = SCRIPTS / "overview.jq"
 BUNDLE = json.loads((ROOT / "tests/fixtures/pr-review-data/bundle.json").read_text())
 HEAD = BUNDLE["pr"]["head_sha"]
 
@@ -424,7 +425,9 @@ class SummarizeTests(unittest.TestCase):
 
         first = threads["PRRT_1"]
         self.assertEqual(first["root_comment_id"], 101)
-        self.assertEqual(first["root_author"], "reviewer-bot")
+        # GraphQL は `[bot]` を落とす。インラインコメントと同じ REST の login で書く。
+        self.assertEqual(first["root_author"], "reviewer-bot[bot]")
+        self.assertEqual(first["root_reviewer"], "reviewer-bot[bot]")
         self.assertFalse(first["is_resolved"])
         self.assertEqual(first["replies"], [{"comment_id": 103, "author": "me", "created_at": "2026-01-01T11:00:00Z", "body": "Fixed in 1234567."}])
         self.assertFalse(first["comments_truncated"])
@@ -432,6 +435,186 @@ class SummarizeTests(unittest.TestCase):
         self.assertEqual(second["line"], 7)
         self.assertTrue(second["is_outdated"])
         self.assertTrue(second["comments_truncated"])
+
+    def test_keeps_the_head_line_apart_from_the_original_line(self):
+        # outdated のスレッドは head に位置が無い。line は表示用に original_line で埋めるが、
+        # head_line は null のまま渡し、元のコミットも添える。
+        out = self.summarize()
+        outdated = next(t for t in out["threads"] if t["thread_id"] == "PRRT_2")
+
+        self.assertEqual((outdated["head_line"], outdated["original_line"], outdated["line"]), (None, 7, 7))
+        self.assertEqual(outdated["original_commit_id"], "0123456789abcdef0123456789abcdef01234567")
+        current = next(t for t in out["threads"] if t["thread_id"] == "PRRT_1")
+        self.assertEqual((current["head_line"], current["original_line"]), (10, 10))
+
+        reply = next(c for c in out["inline_comments"]["items"] if c["id"] == 103)
+        self.assertEqual((reply["head_line"], reply["original_line"], reply["line"]), (None, 10, 10))
+
+    def test_gives_no_head_line_to_a_comment_on_a_removed_line(self):
+        # side: LEFT の line はベース側の行。head の行として渡さない。line は表示用に残す。
+        bundle = copy.deepcopy(BUNDLE)
+        bundle["inline_comments"][0]["side"] = "LEFT"
+
+        out = self.summarize(bundle)
+
+        item = next(c for c in out["inline_comments"]["items"] if c["id"] == 101)
+        self.assertEqual((item["side"], item["head_line"], item["line"]), ("LEFT", None, 10))
+        thread = next(t for t in out["threads"] if t["thread_id"] == "PRRT_1")
+        self.assertEqual((thread["side"], thread["head_line"], thread["line"]), ("LEFT", None, 10))
+
+    def test_takes_the_side_from_graphql_when_the_rest_root_is_missing(self):
+        bundle = copy.deepcopy(BUNDLE)
+        bundle["inline_comments"] = [c for c in bundle["inline_comments"] if c["id"] != 101]
+        bundle["review_threads"][0]["diffSide"] = "LEFT"
+
+        thread = next(t for t in self.summarize(bundle)["threads"] if t["thread_id"] == "PRRT_1")
+
+        self.assertEqual((thread["side"], thread["head_line"]), ("LEFT", None))
+
+    def test_keeps_the_head_line_on_the_right_side(self):
+        bundle = copy.deepcopy(BUNDLE)
+        bundle["inline_comments"][0]["side"] = "RIGHT"
+
+        item = next(c for c in self.summarize(bundle)["inline_comments"]["items"] if c["id"] == 101)
+
+        self.assertEqual((item["side"], item["head_line"]), ("RIGHT", 10))
+
+    def test_marks_inline_comments_with_their_thread_and_outdated_state(self):
+        items = {c["id"]: c for c in self.summarize()["inline_comments"]["items"]}
+
+        self.assertEqual((items[101]["thread_id"], items[101]["is_outdated"]), ("PRRT_1", False))
+        self.assertEqual((items[103]["thread_id"], items[103]["is_outdated"]), ("PRRT_1", False))
+        self.assertEqual((items[105]["thread_id"], items[105]["is_outdated"]), ("PRRT_2", True))
+        # スレッドの取得に現れないコメント（GitHub Actions の 104）は null。
+        self.assertEqual((items[104]["thread_id"], items[104]["is_outdated"]), (None, None))
+
+    def test_puts_a_reply_beyond_the_first_100_thread_comments_into_its_thread(self):
+        # GraphQL はスレッドのコメントを 100 件までしか返さない（PRRT_2 は 150 件中 1 件）。
+        # REST にだけある返信は、in_reply_to_id の起点のスレッドに入れる。
+        bundle = copy.deepcopy(BUNDLE)
+        reply = copy.deepcopy(bundle["inline_comments"][4])
+        reply.update({"id": 150, "node_id": "PRRC_150", "in_reply_to_id": 105, "body": "Late reply"})
+        bundle["inline_comments"].append(reply)
+
+        item = next(c for c in self.summarize(bundle)["inline_comments"]["items"] if c["id"] == 150)
+
+        self.assertEqual((item["thread_id"], item["is_outdated"]), ("PRRT_2", True))
+
+    def with_copilot_inline_comment(self):
+        bundle = copy.deepcopy(BUNDLE)
+        comment = copy.deepcopy(bundle["inline_comments"][0])
+        comment.update({"id": 106, "node_id": "PRRC_106", "user": {"login": "Copilot", "type": "Bot"},
+                        "body": "Possible off-by-one."})
+        bundle["inline_comments"].append(comment)
+        thread = copy.deepcopy(bundle["review_threads"][0])
+        thread["id"] = "PRRT_3"
+        thread["comments"] = {"totalCount": 1, "nodes": [
+            {"id": "PRRC_106", "databaseId": 106, "createdAt": comment["created_at"],
+             "author": {"login": "copilot-pull-request-reviewer"}, "body": comment["body"]}]}
+        bundle["review_threads"].append(thread)
+        return bundle
+
+    def test_groups_copilot_inline_comments_with_its_reviews(self):
+        # Copilot はインラインコメントでは `Copilot`、レビューでは `copilot-pull-request-reviewer[bot]`、
+        # GraphQL では `copilot-pull-request-reviewer` になる。1 人のレビュアーとして数える。
+        out = self.summarize(self.with_copilot_inline_comment())
+        name = "copilot-pull-request-reviewer[bot]"
+
+        item = next(c for c in out["inline_comments"]["items"] if c["id"] == 106)
+        self.assertEqual((item["author"], item["reviewer"]), ("Copilot", name))
+        self.assertEqual(out["inline_comments"]["by_reviewer"][name], 1)
+        self.assertNotIn("Copilot", out["inline_comments"]["reviewers"])
+        thread = next(t for t in out["threads"] if t["thread_id"] == "PRRT_3")
+        self.assertEqual((thread["root_author"], thread["root_reviewer"]), ("Copilot", name))
+        copilot = next(p for p in out["participants"] if p["reviewer"] == name)
+        self.assertEqual(copilot, {"reviewer": name, "logins": ["Copilot", name],
+                                   "inline_threads": 1, "inline_replies": 0, "reviews": 1, "issue_comments": 0})
+        self.assertNotIn("Copilot", [p["reviewer"] for p in out["participants"]])
+
+    def test_groups_a_bot_under_one_reviewer_for_re_review(self):
+        bundle = self.with_copilot_inline_comment()
+        # 別名の login で書かれた印つきのサマリーも、同じボットの判定に入る。
+        bundle["issue_comments"].append({
+            "id": 399, "created_at": "2026-01-01T20:00:00Z", "updated_at": "2026-01-01T20:00:00Z",
+            "user": {"login": "Copilot", "type": "Bot"}, "html_url": "https://example.invalid/c/399",
+            "body": f"<!-- reviewed={HEAD} -->\nSummary"})
+
+        bots = [b for b in self.summarize(bundle)["re_review"]["bots"]
+                if b["author"] == "copilot-pull-request-reviewer[bot]"]
+
+        self.assertEqual(len(bots), 1)
+        self.assertEqual(bots[0]["logins"], ["Copilot", "copilot-pull-request-reviewer[bot]"])
+        self.assertEqual(bots[0]["sha_check"], "match")
+        self.assertEqual([s["login"] for s in bots[0]["summaries"]], ["Copilot", "copilot-pull-request-reviewer[bot]"])
+
+    def test_counts_participants_per_reviewer(self):
+        participants = {p["reviewer"]: p for p in self.summarize()["participants"]}
+
+        self.assertEqual(participants["reviewer-bot[bot]"]["inline_threads"], 1)
+        self.assertEqual(participants["me"]["inline_replies"], 1)
+        # alice は最新のサマリー 202 と以前の 201 を書いた。インラインのスレッドは 105。
+        self.assertEqual((participants["alice"]["reviews"], participants["alice"]["inline_threads"]), (2, 1))
+
+
+class OverviewTests(unittest.TestCase):
+    def overview(self, bundle=None):
+        summary = run(["bash", str(SUMMARIZE)], stdin=json.dumps(bundle or BUNDLE))
+        self.assertEqual(summary.returncode, 0, summary.stderr)
+        result = run(["jq", "-f", str(OVERVIEW)], stdin=summary.stdout)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(summary.stdout), json.loads(result.stdout)
+
+    def test_drops_every_body(self):
+        def keys(value):
+            if isinstance(value, dict):
+                for k, v in value.items():
+                    yield k
+                    yield from keys(v)
+            elif isinstance(value, list):
+                for v in value:
+                    yield from keys(v)
+
+        _, overview = self.overview()
+
+        self.assertFalse({"body", "root_body"} & set(keys(overview)))
+
+    def test_copies_the_counts_from_the_summary(self):
+        summary, overview = self.overview()
+
+        self.assertEqual(overview["inline_comments"]["count"], summary["inline_comments"]["count"])
+        self.assertEqual(overview["inline_comments"]["root_count"], summary["inline_comments"]["root_count"])
+        self.assertEqual(overview["reviews"]["count"], summary["reviews"]["count"])
+        self.assertEqual(overview["issue_comments"]["count"], summary["issue_comments"]["count"])
+        self.assertEqual(overview["participants"], summary["participants"])
+        self.assertEqual(len(overview["threads"]), len(summary["threads"]))
+        self.assertEqual([r["id"] for r in overview["reviews"]["earlier"]],
+                         [r["id"] for r in summary["reviews"]["earlier"]])
+
+    def test_shows_the_first_line_without_html_comments_and_the_length(self):
+        bundle = copy.deepcopy(BUNDLE)
+        bundle["reviews"][5]["body"] = "<!-- overview\nv2 -->\n\n### Changes recommended\n\nDetails"
+
+        _, overview = self.overview(bundle)
+
+        review = next(r for r in overview["reviews"]["items"] if r["id"] == 206)
+        self.assertEqual(review["first_line"], "### Changes recommended")
+        self.assertEqual(review["body_chars"], len(bundle["reviews"][5]["body"]))
+
+    def test_keeps_the_thread_location_and_state(self):
+        _, overview = self.overview()
+
+        outdated = next(t for t in overview["threads"] if t["thread_id"] == "PRRT_2")
+        self.assertEqual((outdated["head_line"], outdated["original_line"], outdated["is_outdated"]), (None, 7, True))
+        first = next(t for t in overview["threads"] if t["thread_id"] == "PRRT_1")
+        self.assertEqual((first["reply_count"], first["reply_authors"]), (1, ["me"]))
+
+    def test_lists_only_checks_that_did_not_pass(self):
+        summary, overview = self.overview()
+
+        expected = [c["name"] for c in summary["ci"]["items"] if c["result"] in ("fail", "cancel", "pending")]
+        self.assertTrue(expected)
+        self.assertEqual([c["name"] for c in overview["ci"]["not_passing"]], expected)
+        self.assertEqual(overview["ci"]["by_result"], summary["ci"]["by_result"])
 
 
 class FetchTests(unittest.TestCase):
@@ -539,6 +722,55 @@ class FetchTests(unittest.TestCase):
 
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(result.stdout, "")
+
+    def test_asks_graphql_for_the_side_of_each_thread(self):
+        result = self.fetch(self.pages(), "octo", "widgets", "12")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # クエリは複数行なので、呼び出しの記録は graphql の行から次の呼び出しの行まで続く。
+        calls = self.calls.read_text()
+        graphql = calls[calls.index("api graphql"):]
+        self.assertIn("reviewThreads", graphql)
+        self.assertIn("diffSide", graphql.split("\napi ")[0])
+
+    def documented_block(self, skill_md, placeholder):
+        # SKILL.md の取得のコードブロック（overview.jq を呼ぶもの）を、そのまま実行できる形にする。
+        text = (ROOT / skill_md).read_text()
+        block = next(b.split("\n", 1)[1] for b in text.split("```bash")[1:] if "overview.jq" in b.split("```")[0])
+        block = block.split("```")[0]
+        return (block.replace('out="$(mktemp -d)"', "")
+                .replace(placeholder, str(SCRIPTS.parent))
+                .replace("{owner} {repo} {PR_NUMBER}", "octo widgets 12"))
+
+    def run_documented_block(self, skill_md, placeholder, pages):
+        out = Path(self.tmp.name) / "out"
+        out.mkdir()
+        env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}", out=str(out),
+                   PR_PAGES=json.dumps(pages), GH_CALLS=str(self.calls))
+        result = run(["bash", "-c", "set +o pipefail\n" + self.documented_block(skill_md, placeholder)], env=env)
+        return result, out
+
+    def test_the_documented_block_stops_before_the_overview_when_the_fetch_fails(self):
+        # jq は空の入力でも成功する。fetch が失敗したら overview を作らず、ブロック全体を失敗にする。
+        pages = self.pages()
+        del pages["repos/octo/widgets/issues/12/comments"]
+
+        for skill_md, placeholder in (("plugins/github/skills/pr-check/SKILL.md", "<absolute-path-to-this-skill>"),
+                                      ("plugins/github/skills/pr-reply/SKILL.md", "<absolute-path-to-pr-check>")):
+            with self.subTest(skill_md=skill_md):
+                result, out = self.run_documented_block(skill_md, placeholder, pages)
+
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse((out / "overview.json").exists())
+                (out / "summary.json").unlink(missing_ok=True)
+                out.rmdir()
+
+    def test_the_documented_block_writes_the_overview(self):
+        result, out = self.run_documented_block(
+            "plugins/github/skills/pr-check/SKILL.md", "<absolute-path-to-this-skill>", self.pages())
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads((out / "overview.json").read_text())["pr"]["number"], 12)
 
     def test_rejects_arguments_that_are_not_names_or_numbers(self):
         for args in (("octo", "widgets"), ("octo", "widgets", "12a"), ("octo/x", "widgets", "12"), ("octo", "$(id)", "12")):

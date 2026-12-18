@@ -85,6 +85,7 @@ gh api graphql --paginate --slurp \
               path
               line
               originalLine
+              diffSide
               comments(first: 100) {
                 totalCount
                 nodes {

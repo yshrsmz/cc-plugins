@@ -30,22 +30,51 @@ Reviews are stored in three separate places, and a comment you never retrieved c
 | Review summaries | `pulls/{N}/reviews` | The body of an Approve / Request changes / Comment review |
 | General comments (issue comments) | `issues/{N}/comments` | Where many review bots post their summary |
 
-The scripts in `scripts/` retrieve all three (every page), plus the review threads, the PR's state, and the CI results on its head, and summarize them as JSON. Resolve `scripts/` to an absolute path from the absolute path of this SKILL.md (the installed skill the host loaded), not relative to the target repository's working directory. Run the pipeline and show its output before evaluating anything:
+The scripts in `scripts/` retrieve all three (every page), plus the review threads, the PR's state, and the CI results on its head, and summarize them as JSON. Resolve `scripts/` to an absolute path from the absolute path of this SKILL.md (the installed skill the host loaded), not relative to the target repository's working directory. Write the output to a file in a new temporary directory outside the repository (the host's scratch directory, if it names one), then write its overview and read the overview in full before evaluating anything:
 
 ```bash
+out="$(mktemp -d)"
 bash "<absolute-path-to-this-skill>/scripts/fetch-pr-review-data.sh" {owner} {repo} {PR_NUMBER} \
-  | bash "<absolute-path-to-this-skill>/scripts/summarize-pr-review-data.sh"
+  | bash "<absolute-path-to-this-skill>/scripts/summarize-pr-review-data.sh" > "$out/summary.json" \
+  && jq -f "<absolute-path-to-this-skill>/scripts/overview.jq" "$out/summary.json" > "$out/overview.json"
 ```
 
-The host comes from gh: for GitHub Enterprise, prefix both commands with `GH_HOST=<host>`. If the fetch fails, the pipeline exits non-zero (the summarize script rejects empty input, so this holds without `pipefail`); stop and report the error, and do not evaluate a partial retrieval. The output has these keys:
+The host comes from gh: for GitHub Enterprise, prefix both commands of the pipeline with `GH_HOST=<host>`. If the fetch fails, the pipeline exits non-zero (the summarize script rejects empty input, so this holds without `pipefail`); stop and report the error, and do not evaluate a partial retrieval. gh may print hints on stderr (for example about `gh event listen`); they are not errors, so judge the run by the exit status. Reuse `summary.json` for the rest of the run; run the pipeline again only when you need comments posted since.
+
+`summary.json` has these keys:
 
 - `pr`: `owner`, `repo`, `number`, `head_sha`, `url`, `state` (`open` / `closed` / `merged`), `draft`, `merged_at`, `closed_at`
+- `participants`: one entry per author of any retrieved comment (reviewers, but also the PR author and bots that fix the PR), with the `logins` it appeared under and its counts of `inline_threads`, `inline_replies`, `reviews` (including earlier ones), and `issue_comments` (see "One reviewer under several logins" below)
 - `ci`: the checks on the PR head: `head_sha`, `count`, `by_result`, and `items` (failures first), each with `name`, `kind` (`check_run` or `status`), `id`, `app`, `status`, `conclusion`, `result` (`fail` / `cancel` / `pending` / `skipping` / `pass`), `url`, `started_at`, `completed_at`
-- `inline_comments`: `count`, `root_count` (comments that start a thread; the rest are replies), `reviewers`, `by_reviewer`, `edited`, `replies`, `github_actions_count`, and `items` (newest first, with `commit_id` and `original_commit_id`; `via_github_actions` marks comments from GitHub Actions)
-- `reviews`: `count` (reviewers with a non-empty summary), `reviewers`, `items` (the latest summary per reviewer, newest first, with `commit_id`), and `earlier` (every older non-empty summary of each reviewer, newest first, same fields)
-- `issue_comments`: `count`, `authors`, `edited`, and `items` (newest first, with `edit_delay_seconds`, `by_viewer`, `looks_like_trigger`, and `trigger_with_text`)
-- `threads`: review threads with `thread_id`, `root_comment_id`, `is_resolved`, and the `replies` in each
+- `inline_comments`: `count`, `root_count` (comments that start a thread; the rest are replies), `reviewers`, `by_reviewer`, `edited`, `replies`, `github_actions_count`, and `items` (newest first, with `author`, `reviewer`, `commit_id`, `original_commit_id`, `head_line`, `original_line`, `side`, `thread_id`, and `is_outdated`; `via_github_actions` marks comments from GitHub Actions)
+- `reviews`: `count` (reviewers with a non-empty summary), `reviewers`, `items` (the latest summary per reviewer, newest first, with `author`, `reviewer`, and `commit_id`), and `earlier` (every older non-empty summary of each reviewer, newest first, same fields)
+- `issue_comments`: `count`, `authors`, `edited`, and `items` (newest first, with `author`, `reviewer`, `edit_delay_seconds`, `by_viewer`, `looks_like_trigger`, and `trigger_with_text`)
+- `threads`: review threads with `thread_id`, `root_comment_id`, `root_author`, `root_reviewer`, `path`, `head_line`, `original_line`, `side`, `original_commit_id`, `is_resolved`, `is_outdated`, `root_body`, and the `replies` in each (with `comment_id`, `author`, `created_at`, and `body`)
 - `re_review`: material for deciding whether each bot has re-reviewed (see below)
+
+`line` (in `inline_comments.items` and `threads`) is the line GitHub reports, or `original_line` when that is null; it is for display and for matching comments to threads. A comment with `side: LEFT` is on a line the PR removes, so its lines count in the base version of the file and its `head_line` is null. To find where a comment points at the head, use `head_line` and `is_outdated` (see "Outdated threads" in step 3).
+
+### Read a large output through the overview
+
+The overview (`overview.jq`) keeps the counts and lists in `summary.json` but replaces each body with its first line (`first_line`, HTML comments removed) and its length (`body_chars`). Three keys differ in shape: `ci.not_passing` lists only the checks whose `result` is `fail`, `cancel`, or `pending` (instead of `ci.items`); `inline_comments` has `edited_count` instead of the `edited` list and no `items` or `replies`; and each thread has `reply_count` and `reply_authors` instead of `replies`. Read those lists, and every body, from `summary.json`. Take the counts and the candidates for classification from the overview, then read the bodies by id, one item or one reviewer at a time:
+
+```bash
+jq '.threads[] | select(.thread_id == "<thread_id>")' "$out/summary.json"
+jq -r '.reviews.items[], .reviews.earlier[] | select(.id == <id>) | .body' "$out/summary.json"
+jq -r '.issue_comments.items[] | select(.id == <id>) | .body' "$out/summary.json"
+jq -r '.inline_comments.items[] | select(.reviewer == "<reviewer>") | "\(.id) \(.path):\(.line)\n\(.body)\n"' "$out/summary.json"
+```
+
+- Read in full every body that step 2.5 and step 3 depend on. The first line only tells you where a body is; it is not enough to classify a comment or to count the findings in a summary. A one-line trigger command is the exception, because its first line is the whole text.
+- When one body is too long to read at once (a summary of several thousand characters), read it in parts (`| sed -n '1,200p'`, then the next range) instead of cutting it short.
+- If the tool truncated what it showed (a cut-off notice, or the output saved to a file instead of shown), the part you did not see has not been read. Read the rest before counting; never take a count from truncated output.
+
+### One reviewer under several logins
+
+A bot can appear under a different login in each place. Copilot writes its inline comments as `Copilot` and its reviews as `copilot-pull-request-reviewer[bot]`, and the GraphQL API drops the `[bot]` suffix. The summarize script groups these: `author` (and `root_author`, `replies[].author`) is the REST login, and `reviewer` (and `root_reviewer`, `re_review.bots[].author`) is the name it counts under. `inline_comments.reviewers` / `by_reviewer`, `reviews.items` (the latest summary per reviewer), `participants`, and `re_review.bots` all use `reviewer`, and their `logins` list the logins behind it. `re_review.bots[].logins` lists only the logins that wrote summaries, so for Copilot it holds the review login alone, while `participants` also shows `Copilot`.
+
+- Count and report per `reviewer`, and name its logins in the breakdown, so that one bot is not reported as two reviewers.
+- The script knows only the aliases GitHub itself creates. If another bot posts under two logins in the same role, report them as one reviewer and say which logins you merged and why; do not merge two bots just because their names look alike.
 
 Many review bots (Greptile, for example) post their review summary as an issue comment, not as a review. Zero results under `reviews` therefore does not mean there is no review summary; do not report "no review summary" until `issue_comments` is also empty.
 
@@ -130,13 +159,13 @@ Reviews from `pulls/{N}/reviews` have no `updated_at`, only `submitted_at` (`sou
 
 ## 2.5. Verify completeness
 
-Before evaluating, complete this checklist and report the results. The counts here are what step 3 is checked against. Take them from the script output: `pr.state`, `ci`, `inline_comments.count` / `root_count` / `reviewers` / `by_reviewer` / `edited`, `threads[].is_resolved`, `reviews.count` / `reviewers`, `issue_comments.count` / `authors` / `edited`, and `re_review`.
+Before evaluating, complete this checklist and report the results. The counts here are what step 3 is checked against. Take them from the script output (the overview carries the counts; the lists it reshapes, such as `inline_comments.edited`, come from `summary.json`): `pr.state`, `ci`, `participants`, `inline_comments.count` / `root_count` / `reviewers` / `by_reviewer` / `edited`, `threads[].is_resolved` / `is_outdated`, `reviews.count` / `reviewers`, `issue_comments.count` / `authors` / `edited`, and `re_review`.
 
 ### Count inline comments by thread
 
 The unit for inline comments is the thread: `inline_comments.root_count` comments start a thread, and the others are replies in one. Read the replies together with their root. A reply counts as a finding of its own only when it raises something new (a reviewer's follow-up question or an objection to the outcome); add those to the count and name them. Replies that report an outcome or acknowledge it are not findings.
 
-Count every thread, resolved or not, so the count matches `root_count`, and report how many are resolved. Resolving a thread does not show that its finding was handled (bots and people resolve threads for other reasons), so step 3 evaluates resolved threads too; see "Resolved threads" there.
+Count every thread, resolved or not, so the count matches `root_count`, and report how many are resolved and how many are outdated. Resolving a thread does not show that its finding was handled (bots and people resolve threads for other reasons), so step 3 evaluates resolved threads too; see "Resolved threads" there.
 
 ### Count the findings listed in summaries
 
@@ -179,6 +208,21 @@ Evaluate every review comment counted in step 2.5 yourself, whatever priority th
 
 A "suggestion" with high impact and low cost should be fixed. An "issue" that's actually a false positive should be skipped. **Never defer something simply because it's labeled as a "suggestion".**
 
+**Mapping a reviewer's severity onto the category**: reviewers use their own scales. Record the reviewer's label as written (for example 「中」 or "Medium severity"), and map it onto a category only for the count summary:
+
+| The reviewer's label | Category |
+| --- | --- |
+| A level above medium, or one the reviewer marks as blocking: 高, High, Critical, 🔴, P0, and P1 when the scale has a P2 below it | 🔴 critical |
+| The middle level: 中, Medium, ⚠️, 🟡 | ⚠️ issue |
+| A level below medium, or one marked optional: 低, Low, 💡, nit, optional | 💡 suggestion |
+| Praise with nothing to change: ✅ | Not a finding; not counted |
+| No label | Unlabeled; count it as unlabeled, and do not infer a category from the text |
+
+- A two-level scale (for example "issue" and "nit") maps onto ⚠️ issue and 💡 suggestion.
+- When an inline comment carries no label but the reviewer's summary lists it with one, use the summary's. Copilot's review summary links each finding to its inline comment (`#discussion_r<comment id>`) next to an image whose alt text gives the severity (`Medium severity`); match on the comment id.
+- When a summary counts its findings per severity (for example 「中 1 件、低 4 件」), compare it with your per-category count of the findings that summary covers: its own findings and the ones filled in for it (see "Fill in findings the latest summary omits"). Findings from earlier rounds that the summary no longer counts are not part of the comparison. A difference means a finding was dropped or mapped onto the wrong row.
+- The mapping changes only the label. It never decides FIX NOW, DEFER, or SKIP.
+
 **DEFERRAL RULE**: Deferring means leaving a valid finding unfixed in this PR (fix later, out of scope for this PR). You can ONLY defer a finding when its follow-up is **tracked somewhere the reviewer can see**. Before deciding to defer:
 1. Check the project's task tracking (e.g. `.spec-workflow/specs/*/tasks.md`, `openspec/changes/*/tasks.md`, or open issues) for a pending task that would address the finding
 2. If a future task or an open issue exists, cite it: the issue URL, or the task number with a link to the task file
@@ -202,12 +246,19 @@ If neither holds up, the finding is not addressed; decide FIX NOW, DEFER, or SKI
 - A resolved thread that already has a reply reporting an outcome (a decision with its fix commit, reason, or tracking URL): carry that decision over, marked "reported earlier", after checking that it still holds at the head (the fix commit is in the head and addresses the finding; the tracking URL exists). An earlier fix counts as ALREADY ADDRESSED, since nothing is left to change in this run; a SKIP or DEFER keeps its decision. If it no longer holds, evaluate the thread from scratch.
 - A resolved thread without such a reply: evaluate it like an open one. Step 7 does not reopen or reply to it unless this run fixes it (FIX NOW); every other decision on it goes only into the step 8 report.
 
+**Outdated threads** (`is_outdated: true`): the code the comment points at changed after the comment was made. That does not show the finding was handled; evaluate the thread like any other, resolved or not:
+
+1. Read the code the comment was made on: `git show <original_commit_id>:<path>` around `original_line`. With `side: LEFT` the comment is on a removed line, and `original_line` counts lines in the base version; find it among the removed lines of `git diff <base>...<original_commit_id> -- <path>` (`<base>` is the PR's base branch) instead.
+2. Find the same code at `pr.head_sha`. Start at `head_line` when it is not null (GitHub's mapping of the old line onto the head; the code there may have changed, so check that it is the same code); otherwise search the file at the head for it, and other files if it moved.
+3. Decide on what you find at the head. Still there with the problem: evaluate as usual (FIX NOW, DEFER, SKIP). Changed so that the problem is gone, or removed: ALREADY ADDRESSED, with the commit from `git log <original_commit_id>..<head_sha> -- <path>` or the place at the head, as that rule requires.
+4. Write in the analysis where the code is now (`path:line` at the head, or that it was removed), so that the reply in step 7 can point at it. Reply to and resolve an outdated thread the same way as any other thread.
+
 **Policies in trigger comments**: general comments classified as "bot trigger commands with a policy" carry decisions a person already made about the findings (fix this one, leave that one, keep the change minimal). Apply them: when a policy settles a finding, the decision follows it and the reasoning cites the comment URL. When two policies disagree, the newer one wins. A policy may name a finding that no longer exists at the head; say so rather than apply it. If a policy leaves unfixed a finding you judge to be a real defect, do not override the policy silently; raise the conflict in the question at the end of this step (for a merged or closed PR, in the step 8 report).
 
 ### For EACH review comment, analyze and report:
 
 1. **What the issue is**: Clearly describe the problem or suggestion
-2. **Reviewer's category**: What label was assigned (✅ well done, ⚠️ issue, 💡 suggestion, 🔴 critical)
+2. **Reviewer's category**: The reviewer's label as written, and the category it maps onto (🔴 critical, ⚠️ issue, 💡 suggestion, or unlabeled)
 3. **Your independent assessment** (this determines your decision, NOT the category):
   - Code quality impact (readability, maintainability, correctness)
   - Alignment with project patterns and standards (CLAUDE.md, AGENTS.md)
@@ -221,12 +272,12 @@ If neither holds up, the finding is not addressed; decide FIX NOW, DEFER, or SKI
 5. **Your decision**: Fix now / Already addressed (with the fix commit or the code location) / Defer to Task X or Issue #N / Defer with a new Issue / Skip entirely
 6. **Reasoning**: Explain WHY based on the assessment above (never cite the category as a reason)
 
-Read [evaluation-examples.md](references/evaluation-examples.md) for eight example analyses in this format (fix now, defer to a task, skip a false positive, skip a scenario that cannot happen, defer with a new Issue, already addressed).
+Read [evaluation-examples.md](references/evaluation-examples.md) for nine example analyses in this format (fix now, defer to a task, skip a false positive, skip a scenario that cannot happen, defer with a new Issue, already addressed, an outdated thread whose problem is still at the head).
 
 ### Present your analysis BEFORE making changes
 
 After evaluating all comments, present your complete analysis to the user with:
-- **Count summary**: "Evaluated X findings: Y critical, Z issues, W suggestions"; also give the number per decision (FIX NOW, ALREADY ADDRESSED, DEFER, SKIP)
+- **Count summary**: "Evaluated X findings: Y critical, Z issues, W suggestions, U unlabeled" (mapped as in "Mapping a reviewer's severity onto the category"); also give the number per decision (FIX NOW, ALREADY ADDRESSED, DEFER, SKIP)
 - Summary table of all issues with your decisions
 - Which fixes you'll implement
 - Which you'll defer or skip and why, and the Issues you propose to create

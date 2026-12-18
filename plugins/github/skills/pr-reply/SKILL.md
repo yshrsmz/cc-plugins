@@ -43,14 +43,16 @@ You MUST fetch review threads to obtain `comment_id` (for reply API) and `thread
 Run the pr-check scripts. Resolve `../pr-check/scripts/` to an absolute path from the absolute path of this SKILL.md (the installed skill the host loaded), not relative to the target repository's working directory. For GitHub Enterprise, prefix both commands with `GH_HOST=<host>`:
 
 ```bash
+out="$(mktemp -d)"
 bash "<absolute-path-to-pr-check>/scripts/fetch-pr-review-data.sh" {owner} {repo} {PR_NUMBER} \
-  | bash "<absolute-path-to-pr-check>/scripts/summarize-pr-review-data.sh"
+  | bash "<absolute-path-to-pr-check>/scripts/summarize-pr-review-data.sh" > "$out/summary.json" \
+  && jq -f "<absolute-path-to-pr-check>/scripts/overview.jq" "$out/summary.json" > "$out/overview.json"
 ```
 
-If the pipeline exits non-zero, the fetch failed; stop and report the error. Use these keys of the output:
+If the pipeline exits non-zero, the fetch failed; stop and report the error. The overview leaves out the bodies; read them from `summary.json` by id as "Read a large output through the overview" in pr-check step 2 describes. Use these keys of `summary.json`:
 
-- `threads[]`: every review thread (all pages), with `thread_id` (the `thread_node_id` for the resolve API), `root_comment_id` (the `comment_id` for the reply API), `is_resolved`, `is_outdated`, `path`, `line`, `root_author`, `root_body`, and the `replies` in the thread
-- `inline_comments.items[]`: the inline comments that are not minimized, with `id`, `node_id`, `in_reply_to_id`, `path`, `line`, `author`, and `body`
+- `threads[]`: every review thread (all pages), with `thread_id` (the `thread_node_id` for the resolve API), `root_comment_id` (the `comment_id` for the reply API), `is_resolved`, `is_outdated`, `path`, `line`, `root_author` (the same login as `author` in `inline_comments.items[]`), `root_body`, and the `replies` in the thread
+- `inline_comments.items[]`: the inline comments that are not minimized, with `id`, `node_id`, `in_reply_to_id`, `thread_id`, `path`, `line`, `author`, and `body`
 
 ### Check for existing replies
 
