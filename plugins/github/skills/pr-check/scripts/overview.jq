@@ -43,6 +43,7 @@ def review_entry: {id, author, reviewer, submitted_at, state, commit_id, body_ch
     path,
     head_line,
     original_line,
+    side,
     is_resolved,
     is_outdated,
     reply_count: (.replies | length),

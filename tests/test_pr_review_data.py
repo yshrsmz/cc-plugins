@@ -450,6 +450,35 @@ class SummarizeTests(unittest.TestCase):
         reply = next(c for c in out["inline_comments"]["items"] if c["id"] == 103)
         self.assertEqual((reply["head_line"], reply["original_line"], reply["line"]), (None, 10, 10))
 
+    def test_gives_no_head_line_to_a_comment_on_a_removed_line(self):
+        # side: LEFT の line はベース側の行。head の行として渡さない。line は表示用に残す。
+        bundle = copy.deepcopy(BUNDLE)
+        bundle["inline_comments"][0]["side"] = "LEFT"
+
+        out = self.summarize(bundle)
+
+        item = next(c for c in out["inline_comments"]["items"] if c["id"] == 101)
+        self.assertEqual((item["side"], item["head_line"], item["line"]), ("LEFT", None, 10))
+        thread = next(t for t in out["threads"] if t["thread_id"] == "PRRT_1")
+        self.assertEqual((thread["side"], thread["head_line"], thread["line"]), ("LEFT", None, 10))
+
+    def test_takes_the_side_from_graphql_when_the_rest_root_is_missing(self):
+        bundle = copy.deepcopy(BUNDLE)
+        bundle["inline_comments"] = [c for c in bundle["inline_comments"] if c["id"] != 101]
+        bundle["review_threads"][0]["diffSide"] = "LEFT"
+
+        thread = next(t for t in self.summarize(bundle)["threads"] if t["thread_id"] == "PRRT_1")
+
+        self.assertEqual((thread["side"], thread["head_line"]), ("LEFT", None))
+
+    def test_keeps_the_head_line_on_the_right_side(self):
+        bundle = copy.deepcopy(BUNDLE)
+        bundle["inline_comments"][0]["side"] = "RIGHT"
+
+        item = next(c for c in self.summarize(bundle)["inline_comments"]["items"] if c["id"] == 101)
+
+        self.assertEqual((item["side"], item["head_line"]), ("RIGHT", 10))
+
     def test_marks_inline_comments_with_their_thread_and_outdated_state(self):
         items = {c["id"]: c for c in self.summarize()["inline_comments"]["items"]}
 
@@ -681,6 +710,16 @@ class FetchTests(unittest.TestCase):
 
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(result.stdout, "")
+
+    def test_asks_graphql_for_the_side_of_each_thread(self):
+        result = self.fetch(self.pages(), "octo", "widgets", "12")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # クエリは複数行なので、呼び出しの記録は graphql の行から次の呼び出しの行まで続く。
+        calls = self.calls.read_text()
+        graphql = calls[calls.index("api graphql"):]
+        self.assertIn("reviewThreads", graphql)
+        self.assertIn("diffSide", graphql.split("\napi ")[0])
 
     def documented_block(self, skill_md, placeholder):
         # SKILL.md の取得のコードブロック（overview.jq を呼ぶもの）を、そのまま実行できる形にする。

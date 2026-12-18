@@ -46,13 +46,13 @@ The host comes from gh: for GitHub Enterprise, prefix both commands of the pipel
 - `pr`: `owner`, `repo`, `number`, `head_sha`, `url`, `state` (`open` / `closed` / `merged`), `draft`, `merged_at`, `closed_at`
 - `participants`: one entry per author of any retrieved comment (reviewers, but also the PR author and bots that fix the PR), with the `logins` it appeared under and its counts of `inline_threads`, `inline_replies`, `reviews` (including earlier ones), and `issue_comments` (see "One reviewer under several logins" below)
 - `ci`: the checks on the PR head: `head_sha`, `count`, `by_result`, and `items` (failures first), each with `name`, `kind` (`check_run` or `status`), `id`, `app`, `status`, `conclusion`, `result` (`fail` / `cancel` / `pending` / `skipping` / `pass`), `url`, `started_at`, `completed_at`
-- `inline_comments`: `count`, `root_count` (comments that start a thread; the rest are replies), `reviewers`, `by_reviewer`, `edited`, `replies`, `github_actions_count`, and `items` (newest first, with `author`, `reviewer`, `commit_id`, `original_commit_id`, `head_line`, `original_line`, `thread_id`, and `is_outdated`; `via_github_actions` marks comments from GitHub Actions)
+- `inline_comments`: `count`, `root_count` (comments that start a thread; the rest are replies), `reviewers`, `by_reviewer`, `edited`, `replies`, `github_actions_count`, and `items` (newest first, with `author`, `reviewer`, `commit_id`, `original_commit_id`, `head_line`, `original_line`, `side`, `thread_id`, and `is_outdated`; `via_github_actions` marks comments from GitHub Actions)
 - `reviews`: `count` (reviewers with a non-empty summary), `reviewers`, `items` (the latest summary per reviewer, newest first, with `author`, `reviewer`, and `commit_id`), and `earlier` (every older non-empty summary of each reviewer, newest first, same fields)
 - `issue_comments`: `count`, `authors`, `edited`, and `items` (newest first, with `author`, `reviewer`, `edit_delay_seconds`, `by_viewer`, `looks_like_trigger`, and `trigger_with_text`)
-- `threads`: review threads with `thread_id`, `root_comment_id`, `root_author`, `root_reviewer`, `path`, `head_line`, `original_line`, `original_commit_id`, `is_resolved`, `is_outdated`, `root_body`, and the `replies` in each (with `comment_id`, `author`, `created_at`, and `body`)
+- `threads`: review threads with `thread_id`, `root_comment_id`, `root_author`, `root_reviewer`, `path`, `head_line`, `original_line`, `side`, `original_commit_id`, `is_resolved`, `is_outdated`, `root_body`, and the `replies` in each (with `comment_id`, `author`, `created_at`, and `body`)
 - `re_review`: material for deciding whether each bot has re-reviewed (see below)
 
-`line` (in `inline_comments.items` and `threads`) is `head_line` when it is not null and `original_line` otherwise; it is for display and for matching comments to threads. To find where a comment points at the head, use `head_line` and `is_outdated` (see "Outdated threads" in step 3).
+`line` (in `inline_comments.items` and `threads`) is the line GitHub reports, or `original_line` when that is null; it is for display and for matching comments to threads. A comment with `side: LEFT` is on a line the PR removes, so its lines count in the base version of the file and its `head_line` is null. To find where a comment points at the head, use `head_line` and `is_outdated` (see "Outdated threads" in step 3).
 
 ### Read a large output through the overview
 
@@ -248,7 +248,7 @@ If neither holds up, the finding is not addressed; decide FIX NOW, DEFER, or SKI
 
 **Outdated threads** (`is_outdated: true`): the code the comment points at changed after the comment was made. That does not show the finding was handled; evaluate the thread like any other, resolved or not:
 
-1. Read the code the comment was made on: `git show <original_commit_id>:<path>` around `original_line`.
+1. Read the code the comment was made on: `git show <original_commit_id>:<path>` around `original_line`. With `side: LEFT` the comment is on a removed line, and `original_line` counts lines in the base version; find it among the removed lines of `git diff <base>...<original_commit_id> -- <path>` (`<base>` is the PR's base branch) instead.
 2. Find the same code at `pr.head_sha`. Start at `head_line` when it is not null (GitHub's mapping of the old line onto the head; the code there may have changed, so check that it is the same code); otherwise search the file at the head for it, and other files if it moved.
 3. Decide on what you find at the head. Still there with the problem: evaluate as usual (FIX NOW, DEFER, SKIP). Changed so that the problem is gone, or removed: ALREADY ADDRESSED, with the commit from `git log <original_commit_id>..<head_sha> -- <path>` or the place at the head, as that rule requires.
 4. Write in the analysis where the code is now (`path:line` at the head, or that it was removed), so that the reply in step 7 can point at it. Reply to and resolve an outdated thread the same way as any other thread.

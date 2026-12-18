@@ -93,9 +93,11 @@ def ci_bucket($status; $conclusion):
        path,
        # line は head の行が無ければ original_line で埋めた値（表示と照合用）。
        # head_line は head での行で、GitHub が head の差分に位置を付けられないと null。
+       # side が LEFT（削除された行へのコメント）なら line はベース側の行なので、head_line は null。
        line: (.line // .original_line),
-       head_line: .line,
+       head_line: (if .side == "LEFT" then null else .line end),
        original_line,
+       side: (.side // null),
        commit_id,
        original_commit_id,
        thread_id: $thread_of[.id | tostring].thread_id,
@@ -295,14 +297,16 @@ def ci_bucket($status; $conclusion):
       | .comments.nodes as $c
       | $rest_inline[$c[0].databaseId | tostring] as $root
       | (($root | if . == null then null else login end) // $c[0].author.login // "ghost") as $root_author
+      | ($root.side // .diffSide // null) as $side
       | {
           thread_id: .id,
           is_resolved: .isResolved,
           is_outdated: .isOutdated,
           path,
           line: (.line // .originalLine),
-          head_line: .line,
+          head_line: (if $side == "LEFT" then null else .line end),
           original_line: .originalLine,
+          side: $side,
           original_commit_id: ($root.original_commit_id // null),
           root_comment_id: $c[0].databaseId,
           root_author: $root_author,
