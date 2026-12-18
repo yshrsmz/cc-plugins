@@ -488,6 +488,18 @@ class SummarizeTests(unittest.TestCase):
         # スレッドの取得に現れないコメント（GitHub Actions の 104）は null。
         self.assertEqual((items[104]["thread_id"], items[104]["is_outdated"]), (None, None))
 
+    def test_puts_a_reply_beyond_the_first_100_thread_comments_into_its_thread(self):
+        # GraphQL はスレッドのコメントを 100 件までしか返さない（PRRT_2 は 150 件中 1 件）。
+        # REST にだけある返信は、in_reply_to_id の起点のスレッドに入れる。
+        bundle = copy.deepcopy(BUNDLE)
+        reply = copy.deepcopy(bundle["inline_comments"][4])
+        reply.update({"id": 150, "node_id": "PRRC_150", "in_reply_to_id": 105, "body": "Late reply"})
+        bundle["inline_comments"].append(reply)
+
+        item = next(c for c in self.summarize(bundle)["inline_comments"]["items"] if c["id"] == 150)
+
+        self.assertEqual((item["thread_id"], item["is_outdated"]), ("PRRT_2", True))
+
     def with_copilot_inline_comment(self):
         bundle = copy.deepcopy(BUNDLE)
         comment = copy.deepcopy(bundle["inline_comments"][0])

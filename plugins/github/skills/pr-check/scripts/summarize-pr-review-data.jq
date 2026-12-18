@@ -86,7 +86,9 @@ def ci_bucket($status; $conclusion):
 # --- インラインコメント（minimized を除く） ---
 | [.inline_comments[] | select(has("minimized_reason") | not)] as $inline
 | ($inline
-   | map({
+   # スレッドのコメントは 100 件までしか取らない。それより後の返信は、起点（in_reply_to_id）のスレッドに属する。
+   | map(($thread_of[.id | tostring] // $thread_of[(.in_reply_to_id // "") | tostring]) as $thread
+     | {
        id, node_id, created_at, updated_at,
        edited: (.updated_at != .created_at),
        edit_delay_seconds: edit_delay,
@@ -100,8 +102,8 @@ def ci_bucket($status; $conclusion):
        side: (.side // null),
        commit_id,
        original_commit_id,
-       thread_id: $thread_of[.id | tostring].thread_id,
-       is_outdated: $thread_of[.id | tostring].is_outdated,
+       thread_id: $thread.thread_id,
+       is_outdated: $thread.is_outdated,
        author: login,
        reviewer: reviewer,
        author_type: .user.type,
