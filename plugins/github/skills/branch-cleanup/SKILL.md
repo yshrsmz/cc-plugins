@@ -38,6 +38,13 @@ PR はまずブランチ名（`gh pr list --head <branch>`）で探す。先端�
 
 報告では `（マージ済みと確定できないが、コミットはすべてリモートにある）` が付く。
 
+1 つ目の条件は、リモートに無いコミットがすべて bot の作ったもので、GitHub がそのコミットを知っていれば満たしたものとみなす。Renovate などの bot はブランチを force-push で作り直すので、以前に fetch した古い版が手元に残り、どのリモート追跡ブランチからも辿れなくなる。PR が閉じられたりマージされたりしてリモートのブランチが消えても同じである。これはユーザーの作業ではなく、GitHub にも残っている。
+
+- bot かどうかは、`git log --format=%an <branch> --not --remotes` の author 名がすべて `[bot]` で終わるかで見る。ユーザーのコミットが 1 件でも混ざっていれば残す
+- GitHub が知っているかは、先端を `gh api --hostname <host> repos/{owner}/{repo}/commits/<先端>` で引いて見る。手元で作ったコミット（amend・rebase・cherry-pick を含む）は SHA が新しくなるので 422 になる。先端を知っていればその祖先も知っているので、照会は先端の 1 回でよい。照会に失敗したら `gh の照会に失敗した` で残す
+
+報告では `（リモートに無いコミット N 件はすべて bot のもので、GitHub に残っている）` が付く。
+
 ## worktree も消す
 
 ブランチが worktree にチェックアウトされていると `git branch -D` は必ず失敗する。
@@ -95,7 +102,7 @@ ignore 済みファイル（`.env`、ローカル DB、認証情報）を置く�
 
    スクリプトが残す理由は次のとおりで、対処がそれぞれ違う。
 
-   - `マージ済み PR が見つからない` — ブランチ名でも先端 SHA でもマージ済み PR が引けなかった。push していない作業ブランチか、PR を作る前のブランチか、PR がマージされたあとに手元で先端を動かした（コミット追加・rebase）別名 push のブランチ。中身を見せるときは `git log <branch> --not --remotes` で、リモートに無いコミットだけを出す
+   - `マージ済み PR が見つからない` — ブランチ名でも先端 SHA でもマージ済み PR が引けなかった。push していない作業ブランチか、PR を作る前のブランチか、PR がマージされたあとに手元で先端を動かした（コミット追加・rebase）別名 push のブランチ。bot のブランチでも、ユーザーのコミットが混ざっているか、GitHub がコミットを知らなければここに入る。中身を見せるときは `git log <branch> --not --remotes` で、リモートに無いコミットだけを出す
    - `マージ済み PR はあるが先端 SHA が一致しない（PR head の祖先でもない…）` — 先端が PR head と一致せず、その祖先でもない。PR がマージされたあとに手元で先端を動かした（コミット追加・rebase・amend）ということ。PR 側に後から積まれたコミットを pull していないだけのブランチは、祖先としてマージ済みに数えて消しているので、ここには入らない。中身を見せるときは `git log <PR head SHA>..<branch>` を使う。`<default-branch>..` を起点にしてはいけない。squash merge ではブランチのコミットが 1 つも既定ブランチの祖先にならないので、全履歴が未マージに見えてしまう。SHA はスクリプトの出力に入っている
    - `worktree に変更が残っている` — マージ済みだが、tracked の変更か untracked ファイルがある。中身を見せるときは、その worktree へ `cd` して `git status` を見せる（`git -C` は使わない。`github:git-operations` を参照）。**消すなら `git worktree remove --force` だが、これは自分から提案しない。** ユーザーがその変更を要らないと明言してから使う
    - `open な PR がある` — 失うものは無いが作業中のブランチ。消す対象にしない
@@ -121,11 +128,15 @@ git merge-base --is-ancestor <sha> <PR head SHA>
 gh api "repos/{owner}/{repo}/compare/<sha>...<PR head SHA>" --hostname <host> --jq '{status, behind_by}'
 gh api "repos/{owner}/{repo}/commits/<sha>/pulls?per_page=100" --hostname <host> --jq '.[] | select(.merged_at != null and .head.sha == "<sha>") | .number'
 git rev-list --count "refs/heads/<branch>" --not --remotes
+git log --format=%an "refs/heads/<branch>" --not --remotes
+gh api "repos/{owner}/{repo}/commits/<sha>" --hostname <host> --jq .sha
 ```
 
 `<sha>` は `git rev-parse` で得た先端 SHA、`<host>` は `gh repo view` で得た remote のホスト。`gh api` は `--hostname` が無いと（`GH_HOST` も無ければ）github.com に問い合わせるので、GitHub Enterprise（`<tenant>.ghe.com`）のリポジトリでは 404 になる。4 つ目は先端が PR head の祖先か（終了コード 0 なら祖先）を見る。PR head がローカルに無ければ（`git cat-file -e <PR head SHA>` が失敗する）5 つ目を使い、`behind_by` が 0 で `status` が `ahead` か `identical` なら祖先。404 なら `gh api "repos/{owner}/{repo}/commits/<sha>" --hostname <host>` が 422 になることを確かめてから「GitHub が先端を知らない＝祖先でない」とする。6 つ目はブランチ名で PR が引けなかったときに使い、`No commit found for SHA`（HTTP 422）なら GitHub がそのコミットを知らない（push していない）ということで、マージ済み PR は無い。
 
-マージ済み PR の head と一致する（ブランチ名・先端 SHA のどちらで引いた PR でもよい）か、ブランチ名で引いたマージ済み PR の head の祖先か、リモートに無いコミットが 0 件なら `git branch -D <branch>`。どちらでもなければ、リモートに無いコミットの件数を添えて判断を仰ぐ。
+最後の 2 つは、リモートに無いコミットがあるときに使う。author 名がすべて `[bot]` で終わり、GitHub が先端を知っていれば（SHA が返る。422 なら知らない）、失うものは無い。
+
+マージ済み PR の head と一致する（ブランチ名・先端 SHA のどちらで引いた PR でもよい）か、ブランチ名で引いたマージ済み PR の head の祖先か、リモートに無いコミットが 0 件か、リモートに無いコミットがすべて bot のもので GitHub に残っているなら `git branch -D <branch>`。どちらでもなければ、リモートに無いコミットの件数を添えて判断を仰ぐ。
 
 worktree に載っているブランチなら、先に `git worktree list` でパスを引いて
 `git worktree remove <path>`（`--force` は付けない）を通してから削除する。
@@ -138,7 +149,7 @@ worktree に載っているブランチなら、先に `git worktree list` で�
 - メインの worktree、および実行時に自分がいる worktree
 - 上の「残した」に入るブランチ
 
-削除するのは「マージ済み PR の head SHA と先端が一致するブランチ」（PR のブランチ名がローカルと違ってもよい）、「先端がマージ済み PR の head の祖先であるブランチ」と「消して失うものが無いブランチ」だけ。リモートのブランチ自体は消さない（GitHub 側の delete-branch-on-merge に任せる）。ただし最初に `git fetch origin --prune` を走らせるので、消えたリモートの追跡参照は片付く。同様に `git worktree prune` も走らせるが、これはディレクトリが既に無い worktree の管理情報を消すだけで、実在する worktree には触らない。
+削除するのは「マージ済み PR の head SHA と先端が一致するブランチ」（PR のブランチ名がローカルと違ってもよい）、「先端がマージ済み PR の head の祖先であるブランチ」と「消して失うものが無いブランチ」（リモートに無いコミットがすべて bot のもので GitHub に残っているものを含む）だけ。リモートのブランチ自体は消さない（GitHub 側の delete-branch-on-merge に任せる）。ただし最初に `git fetch origin --prune` を走らせるので、消えたリモートの追跡参照は片付く。同様に `git worktree prune` も走らせるが、これはディレクトリが既に無い worktree の管理情報を消すだけで、実在する worktree には触らない。
 
 ## 前提
 
