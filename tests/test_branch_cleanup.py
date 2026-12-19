@@ -24,7 +24,7 @@ SCRIPT = ROOT / "plugins/github/skills/branch-cleanup/scripts/prune-merged-branc
 # から答え、スクリプトの --jq と同じく yes / no を出す。登録の無い組は実際の API と同じく 404 で失敗する。
 # PR_FIXTURE["compare_fail"] に入れた組は 500 で失敗させる。
 # `gh api repos/{owner}/{repo}/commits/<sha>` は PR_FIXTURE["known"] か pulls に入った SHA なら SHA を出し、
-# それ以外は 422 で失敗する。
+# それ以外は 422 で失敗する。PR_FIXTURE["commit_fail"] に入れた SHA は 500 で失敗させる。
 # auth status と repo view は成功させる。
 FAKE_GH = """#!/usr/bin/env bash
 set -euo pipefail
@@ -81,6 +81,9 @@ if compare:
 commit = re.fullmatch(r"repos/\\{owner\\}/\\{repo\\}/commits/([0-9a-f]+)", args[1])
 if commit:
     oid = commit.group(1)
+    if oid in fixture.get("commit_fail", []):
+        print('{"message":"Server Error","status":"500"}')
+        sys.exit(1)
     if oid in fixture.get("known", []) or oid in fixture.get("pulls", {}):
         print(oid)
         sys.exit(0)
@@ -136,6 +139,20 @@ class BranchCleanupTests(unittest.TestCase):
     def commit(self, message, cwd=None):
         git(cwd or self.repo, "commit", "-q", "--allow-empty", "-m", message)
         return git(cwd or self.repo, "rev-parse", "HEAD")
+
+    def bot_commit(self, branch, message):
+        # Renovate が GitHub 上で作ったコミット。author は bot、committer は GitHub になる。
+        git(self.repo, "switch", "-q", branch)
+        subprocess.run(
+            ["git", "commit", "-q", "--allow-empty", "-m", message], cwd=self.repo, check=True,
+            env=dict(
+                os.environ,
+                GIT_AUTHOR_NAME="renovate[bot]", GIT_AUTHOR_EMAIL="29139614+renovate[bot]@users.noreply.github.com",
+                GIT_COMMITTER_NAME="GitHub", GIT_COMMITTER_EMAIL="noreply@github.com",
+            ),
+        )
+        git(self.repo, "switch", "-q", "main")
+        return git(self.repo, "rev-parse", branch)
 
     def branch(self, name, *, commits=0, push=False, worktree=False):
         git(self.repo, "branch", name, "main")
@@ -314,6 +331,54 @@ class BranchCleanupTests(unittest.TestCase):
 
         self.assertIn("flaky", self.branches())
         self.assertIn("flaky — gh の照会に失敗した（マージ済みか判定できていない）", out.split("=== 残した", 1)[1])
+
+    def test_deletes_branch_whose_unpushed_commits_are_bot_commits_known_to_github(self):
+        # Renovate がブランチを force-push で作り直す前の古い版が手元に残った状態。
+        # PR が閉じられただけの場合と、マージ済み PR の head と分岐している場合。
+        self.branch("renovate/closed")
+        closed_oid = self.bot_commit("renovate/closed", "chore(deps): update a")
+        self.branch("renovate/merged")
+        merged_oid = self.bot_commit("renovate/merged", "chore(deps): update b")
+        pr_head = "e" * 40
+
+        out = self.run_script({
+            "merged": {"renovate/merged": [{"number": 51, "sha": pr_head}]},
+            "compare": {f"{merged_oid}...{pr_head}": {"status": "diverged", "behind_by": 1}},
+            "known": [closed_oid, merged_oid],
+        })
+
+        self.assertEqual(self.branches(), {"main"}, out)
+        deleted = out.split("=== 残した", 1)[0]
+        for name, oid in (("renovate/closed", closed_oid), ("renovate/merged", merged_oid)):
+            self.assertIn(f"{name} ({oid[:7]})（リモートに無いコミット 1 件はすべて bot のもので、GitHub に残っている）", deleted)
+
+    def test_keeps_bot_branch_with_user_commits_or_unknown_to_github(self):
+        # bot のコミットの上にユーザーが積んだ。bot のコミットだが GitHub が知らない。照会に失敗した。
+        # bot のコミットだが open な PR がある。
+        self.branch("renovate/user-on-top")
+        user_on_top_bot = self.bot_commit("renovate/user-on-top", "chore(deps): update a")
+        git(self.repo, "switch", "-q", "renovate/user-on-top")
+        self.commit("fix by hand")
+        git(self.repo, "switch", "-q", "main")
+        self.branch("renovate/unknown")
+        self.bot_commit("renovate/unknown", "chore(deps): update b")
+        self.branch("renovate/flaky")
+        flaky_oid = self.bot_commit("renovate/flaky", "chore(deps): update c")
+        self.branch("renovate/open")
+        open_oid = self.bot_commit("renovate/open", "chore(deps): update d")
+
+        out = self.run_script({
+            "open": {"renovate/open": ["x"]},
+            "known": [user_on_top_bot, open_oid],
+            "commit_fail": [flaky_oid],
+        })
+
+        self.assertEqual(self.branches(), {"main", "renovate/user-on-top", "renovate/unknown", "renovate/flaky", "renovate/open"}, out)
+        kept = out.split("=== 残した", 1)[1]
+        self.assertIn("renovate/user-on-top — マージ済み PR が見つからない（リモートに無いコミット 2 件）", kept)
+        self.assertIn("renovate/unknown — マージ済み PR が見つからない（リモートに無いコミット 1 件）", kept)
+        self.assertIn("renovate/flaky — gh の照会に失敗した（bot のコミットが GitHub にあるか判定できていない）", kept)
+        self.assertIn("renovate/open — open な PR がある", kept)
 
 
 if __name__ == "__main__":

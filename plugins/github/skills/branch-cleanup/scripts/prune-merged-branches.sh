@@ -17,7 +17,9 @@
 #   - マージ済み PR の head SHA と先端が一致する（PR のブランチ名がローカルと違ってもよい）か、
 #     ブランチ名で引いたマージ済み PR の head の祖先である
 #   - コミットがすべてリモートにあり、worktree に未コミットの変更が無く、open な PR も無い
-#     （マージ済みと確定できなくても、消して失うものが無い）
+#     （マージ済みと確定できなくても、消して失うものが無い）。リモートに無いコミットが
+#     すべて bot の作ったもので、GitHub がそれを知っている場合も、失うものが無いとみなす
+#     （Renovate などがブランチを force-push で作り直す前の古い版が手元に残ったもの）
 # それ以外は残し、理由と「消したら失うものの量」を、少ない順に報告する。何が消えるかを
 # 先に見たいときは --dry-run。
 #
@@ -43,9 +45,10 @@ usage() {
 消すのは「マージ済み PR の head SHA と先端が一致するブランチ」（PR のブランチ名が
 ローカルと違ってもよい）、「先端がマージ済み PR の head の祖先であるブランチ」と、
 「コミットがすべてリモートにあり、worktree に未コミットの変更も open な PR も無い
-ブランチ」だけ。それ以外は残し、理由と消したら失うものの量を
-報告する。既定ブランチと現在のブランチ、現在いる
-worktree、メインの worktree、リモートのブランチには触らない。
+ブランチ」だけ。リモートに無いコミットがすべて bot の作ったもので GitHub に残って
+いるものは、リモートにあるものとして扱う。それ以外は残し、理由と消したら失うものの
+量を報告する。既定ブランチと現在のブランチ、現在いる worktree、メインの worktree、
+リモートのブランチには触らない。
 
   --dry-run          何も消さずに、消える対象の一覧だけ出す
   --keep-worktrees   worktree を消さない。worktree にチェックアウトされている
@@ -239,9 +242,21 @@ is_ancestor_of() {
 
   # compare は GitHub が知らないコミットを 404 で返す。ホストやリポジトリの取り違えも 404 に
   # なるので、ローカルの先端を GitHub が知らない（422）と確かめられたときだけ「祖先でない」とする。
-  if out="$(gh api "repos/{owner}/{repo}/commits/${oid}" --hostname "$gh_host" --jq .sha 2>/dev/null)"; then
+  if ! out="$(github_knows_commit "$oid")" || [ "$out" = "yes" ]; then
     return 1
   fi
+  echo no
+}
+
+# GitHub がコミット $1 を知っていれば yes、知らなければ（422）no を出す。
+# 照会に失敗したら 1 を返す。
+github_knows_commit() {
+  local oid="$1" out
+  if out="$(gh api "repos/{owner}/{repo}/commits/${oid}" --hostname "$gh_host" --jq .sha 2>/dev/null)"; then
+    echo yes
+    return 0
+  fi
+  # 失敗時の stdout にはエラーの本文が出る（--jq は適用されない）。
   case "$out" in
     *"No commit found for SHA"*)
       echo no
@@ -249,6 +264,16 @@ is_ancestor_of() {
       ;;
   esac
   return 1
+}
+
+# リモートに無いコミット（`--not --remotes`）の author がすべて bot（名前が `[bot]` で終わる）なら
+# 0 を返す。1 件も無いときや、git が失敗したときは 1 を返す。
+only_bot_commits() {
+  local authors
+  if ! authors="$(git log --format='%an' "$1" --not --remotes 2>/dev/null)" || [ -z "$authors" ]; then
+    return 1
+  fi
+  ! printf '%s\n' "$authors" | grep -qv '\[bot\]$'
 }
 
 # 「番号 head SHA」の行の並びから、ローカルの先端 $1 を head の祖先に持つ PR の番号を出す
@@ -418,8 +443,30 @@ for ref in $(git for-each-ref --format='%(refname)' refs/heads/); do
   # マージ済みと確定できないブランチでも、コミットがすべてリモートにあり、worktree に
   # 未コミットの変更も無ければ、消して失うものは無い。サブエージェント用の worktree や、
   # PR を手元で見るために作ったブランチは、ほとんどがこれに当たる。
+  #
+  # リモートに無いコミットがすべて bot のもので、GitHub がそれを知っているときも同じ。
+  # Renovate などはブランチを force-push で作り直すので、以前に fetch した古い版が手元に
+  # 残り、どのリモート追跡ブランチからも辿れなくなる。ユーザーの作業ではなく、GitHub にも
+  # 残っている。手元で作ったコミット（amend・rebase・cherry-pick を含む）は SHA が新しく
+  # なるので GitHub は知らない。先端を GitHub が知っていれば、その祖先もすべて知っている
+  # ので、照会は先端の 1 回で足りる。
   unpushed="$(unpushed_count "$ref")"
-  if [ "$unpushed" = "0" ] && { [ "$dirty" = "-" ] || [ "$dirty" -eq 0 ]; }; then
+  lossless_why=""
+  if [ "$dirty" = "-" ] || [ "$dirty" -eq 0 ]; then
+    if [ "$unpushed" = "0" ]; then
+      lossless_why="（マージ済みと確定できないが、コミットはすべてリモートにある）"
+    elif only_bot_commits "$ref"; then
+      if ! known="$(github_knows_commit "$local_oid")"; then
+        keep 0 "$branch — gh の照会に失敗した（bot のコミットが GitHub にあるか判定できていない）"
+        continue
+      fi
+      if [ "$known" = "yes" ]; then
+        lossless_why="（リモートに無いコミット ${unpushed} 件はすべて bot のもので、GitHub に残っている）"
+      fi
+    fi
+  fi
+
+  if [ -n "$lossless_why" ]; then
     # open な PR のブランチは、失うものが無くても作業中なので消さない。
     if ! open_count="$(gh pr list --head "$branch" --state open --limit 1 \
           --json number --jq 'length' 2>/dev/null)"; then
@@ -430,7 +477,7 @@ for ref in $(git for-each-ref --format='%(refname)' refs/heads/); do
       keep 0 "$branch — open な PR がある"
       continue
     fi
-    remove_branch "$branch" "$ref" "（マージ済みと確定できないが、コミットはすべてリモートにある）"
+    remove_branch "$branch" "$ref" "$lossless_why"
     continue
   fi
 
