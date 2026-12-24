@@ -83,4 +83,22 @@ Each example follows the analysis format in step 3 of [SKILL.md](../SKILL.md). T
 - **Future task**: No
 - **Decision**: ✅ FIX NOW
 - **Reasoning**: Outdated only means the surrounding lines changed; the problem is still at `scripts/run.sh:30` at the head, so the thread is evaluated and fixed like any other
+
+## Review Comment #10: Cache key ignores the locale (resolved; the reply names a commit missing from the head)
+- **Category**: ⚠️ Issue
+- **Impact**: N/A - already fixed at the head. worker-agent replied "Fixed in `3c4d5e6`", but `git merge-base --is-ancestor 3c4d5e6 <head>` fails: the branch was rebased after the reply. `git log --format='%h %s' 1a2b3c4..<head> -- src/cache.py` shows `7f8a9b0` "fix(cache): include the locale in the key", with the same patch id as `3c4d5e6`
+- **Cost**: N/A - nothing left to change
+- **Alignment**: N/A
+- **Future task**: N/A
+- **Decision**: ✔️ ALREADY ADDRESSED in `7f8a9b0` (reported earlier as `3c4d5e6`, which is not in the head)
+- **Reasoning**: The fix is in the head under a new SHA; the analysis and the report cite `7f8a9b0` and note that the reported SHA is missing, so nobody looks for a commit that no longer exists
+
+## Review Comment #11: Off-by-one in the last page, and add a regression test for it (mixed decisions)
+- **Category**: 「中」 → ⚠️ Issue
+- **Impact**: Part 1 (the off-by-one) High - the last item of every page is dropped; part 2 (the test) Medium - keeps it from coming back
+- **Cost**: Part 1 Low; part 2 Medium - the pagination tests need a fixture that a later task adds
+- **Alignment**: Follows the project's testing rules
+- **Future task**: Part 2: yes - task 5.1 "Add the pagination fixture and tests" in the change's tasks.md
+- **Decision**: Part 1 ✅ FIX NOW; part 2 ⏭️ DEFER to task 5.1. Counted under DEFER, listed as a mixed finding
+- **Reasoning**: The test belongs to the same problem as the fix, so the thread stays one finding rather than being split. The reply states both parts: the fix commit for part 1 and the task link for part 2. The thread is resolved, since the deferred part has a tracking URL
 ```

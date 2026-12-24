@@ -20,6 +20,14 @@ If you don't understand which PR you should look into, ask user first.
 
 Read `pr.state` from the step 2 output before doing anything else with it. When it is `merged` or `closed`, run steps 2 to 3 (retrieval, the completeness check, and the evaluation) and then go straight to the step 8 report. Do not fix, commit, push, reply, resolve, or create Issues: the branch no longer ships anything, and a reply on a closed PR reaches no one who will act on it. Skip the question in step 3 that confirms the decisions before fixing, and skip steps 3.5 to 7. A finding that still needs a fix goes into the report as a proposal for an Issue or a new PR, with the finding, why it still holds on the current base branch (read the base branch, not the PR head), and the change you would make; create neither without the user asking for it.
 
+Evaluate every finding at `pr.head_sha` as for an open PR. Then check the base branch only for the findings still needing a fix there (FIX NOW, or DEFER without an existing Issue or task); ALREADY ADDRESSED and SKIP at the head need no check on the base branch:
+
+1. Fetch the base branch: `git fetch origin <pr.base_ref>`. Read its current tip (`origin/<base_ref>`), not the base the PR started from.
+2. Find the code the finding points at on the base branch the same way as for an outdated thread (step 3, "Outdated threads", item 2): the file may have moved or changed since.
+3. For a merged PR, look for commits that touched it after the merge: `git log <pr.merge_commit_sha>..origin/<base_ref> -- <path>`. If one of them fixed the finding, it needs no proposal; name that commit in the report.
+4. For a closed PR that was not merged, its changes never reached the base branch. Propose a finding only when the problem exists on the base branch on its own (code the PR did not add); otherwise report it as not applicable.
+5. If the problem is still there, write the proposal with the place: `path:line` at `origin/<base_ref>`, and the SHA it pointed at when you read it (`git rev-parse origin/<base_ref>`).
+
 ## 2. Get review comments
 
 Reviews are stored in three separate places, and a comment you never retrieved cannot show up later in the evaluation, so skipping one silently drops findings.
@@ -43,7 +51,7 @@ The host comes from gh: for GitHub Enterprise, prefix both commands of the pipel
 
 `summary.json` has these keys:
 
-- `pr`: `owner`, `repo`, `number`, `head_sha`, `url`, `state` (`open` / `closed` / `merged`), `draft`, `merged_at`, `closed_at`
+- `pr`: `owner`, `repo`, `number`, `head_sha`, `url`, `state` (`open` / `closed` / `merged`), `draft`, `merged_at`, `closed_at`, `base_ref` (the base branch), `merge_commit_sha` (the commit the merge created on the base branch; null unless merged)
 - `participants`: one entry per author of any retrieved comment (reviewers, but also the PR author and bots that fix the PR), with the `logins` it appeared under and its counts of `inline_threads`, `inline_replies`, `reviews` (including earlier ones), and `issue_comments` (see "One reviewer under several logins" below)
 - `ci`: the checks on the PR head: `head_sha`, `count`, `by_result`, and `items` (failures first), each with `name`, `kind` (`check_run` or `status`), `id`, `app`, `status`, `conclusion`, `result` (`fail` / `cancel` / `pending` / `skipping` / `pass`), `url`, `started_at`, `completed_at`
 - `inline_comments`: `count`, `root_count` (comments that start a thread; the rest are replies), `reviewers`, `by_reviewer`, `edited`, `replies`, `github_actions_count`, and `items` (newest first, with `author`, `reviewer`, `commit_id`, `original_commit_id`, `head_line`, `original_line`, `side`, `thread_id`, and `is_outdated`; `via_github_actions` marks comments from GitHub Actions)
@@ -105,8 +113,16 @@ Issue comments mix review feedback with a lot of unrelated traffic. Retrieve all
 | **Review feedback** | Review bot summaries, review-style findings or questions from humans | ✅ Evaluate |
 | Bot trigger commands | `@<bot> review`, slash commands that start an agent or a review | ❌ Not evaluated, but its timestamp is the latest re-review request |
 | Bot trigger commands with a policy | A trigger command on the first line followed by lines a person wrote, such as `/agent run /pr-check` followed by "do not fix the naming finding" (`trigger_with_text: true` flags the candidates) | ❌ Not evaluated as a finding, but read as a policy that the evaluation in step 3 follows |
-| Automated notices and linkbacks | Issue tracker links, CI / deploy notices, dependency bot announcements | ❌ Not evaluated |
+| Outcome reports | A comment from whoever fixes the PR (an agent or a person) that reports what it did about named findings: fixed, left as is, and why, sometimes with the commits | ❌ Not evaluated as a finding, but read as a claim about those findings and checked in step 3 (see "Outcome reports" there) |
+| Automated notices and linkbacks | Issue tracker links, CI / deploy notices, dependency bot announcements, and bot comments with no findings and no per-finding outcomes (a run started or finished, a review bot's status) | ❌ Not evaluated |
 | Conversation | Progress updates, merge discussion, chat | ❌ Not evaluated, unless it contains a request |
+
+How to tell the bot comments apart:
+
+- A review bot's status comment that only says a review ran (the commit it reviewed, how many times it ran, a link to the review) is an automated notice with 0 findings, even though it comes from a reviewer. Its findings are in the review it links to. It can still be the summary that `re_review` reads the reviewed commit from.
+- worker-agent's result comment (a run's status, branch, and commits, then a summary of what it changed) is an automated notice when it only lists the changes, and an outcome report when it states an outcome per finding. One comment is one class; when it states outcomes for named findings, classify it as an outcome report.
+- A comment that answers a summary's findings one by one ("1. <finding>: fixed ...", "2. <finding>: left as is because ...") is an outcome report, whoever wrote it.
+- A comment that says only that work started ("Started working on the review comments") is an automated notice from a bot and conversation from a person.
 
 When in doubt, evaluate it; looking at one comment too many is cheaper than dropping a finding. Record the count and the reason for every excluded comment in the step 2.5 report instead of dropping them silently. `looks_like_trigger` only flags one-line comments that start with `@` or `/`, and `trigger_with_text` flags multi-line comments whose first line looks like that; classify them yourself.
 
@@ -149,7 +165,19 @@ Each entry in `summaries[]` carries `created_at`, `updated_at`, `edited`, `edit_
 - An `updated_at` a few seconds after `created_at` is the bot formatting its own post, not a re-review (for example `created=06:04:42, updated=06:04:43`, `edit_delay_seconds: 1`).
 - `updated_at` also changes for reasons other than a re-review (edits by other users, internal formatting, unrelated events), so an `updated_at` after the request only means "probably responded".
 - Also check whether the summary text reflects the latest changes (the files and findings it mentions agree with the current diff).
-- If check 1 is unavailable and the text does not settle it either, do not report "responded"; ask the user with the question tool.
+- If check 1 is unavailable and the text does not settle it either, do not report "responded"; ask the user with the question tool (for a merged or closed PR, report it as undecidable instead; see below).
+
+#### Merged or closed PRs: did the bot review the final head?
+
+A merged or closed PR gets no more pushes, so nothing is waited for; ⏳ does not apply. The same checks answer a different question: did the bot review the head that was merged (or closed)?
+
+| `commit_check.result` | Verdict |
+| --- | --- |
+| `match` | ✅ Reviewed the final head |
+| `no_match` | ➖ The final head was not reviewed. Name the last commit it reviewed (`review_commit_ids[0]` or `reviewed_shas[0]`) and count the commits after it: `git log --oneline <that commit>..<head_sha>`. If that commit is not in the head's history (`git merge-base --is-ancestor` fails; the branch was rewritten after the review), say so instead of counting |
+| `unknown` | Check 2 as above. If it does not settle it, report ❓ undecidable; do not ask the user, since nothing depends on it |
+
+A ➖ is not a defect and does not change any decision in step 3; it tells the reader which commits went in without this bot's review.
 
 Reviews from `pulls/{N}/reviews` have no `updated_at`, only `submitted_at` (`source: review`, `updated_at: null`). Detect in-place edits on issue comments and inline comments.
 
@@ -165,7 +193,9 @@ Before evaluating, complete this checklist and report the results. The counts he
 
 The unit for inline comments is the thread: `inline_comments.root_count` comments start a thread, and the others are replies in one. Read the replies together with their root. A reply counts as a finding of its own only when it raises something new (a reviewer's follow-up question or an objection to the outcome); add those to the count and name them. Replies that report an outcome or acknowledge it are not findings.
 
-Count every thread, resolved or not, so the count matches `root_count`, and report how many are resolved and how many are outdated. Resolving a thread does not show that its finding was handled (bots and people resolve threads for other reasons), so step 3 evaluates resolved threads too; see "Resolved threads" there.
+A thread is one finding even when it gets more than one decision (see "Mixed decisions in one thread" in step 3). Split it into findings only when its root raises separate problems that could each be fixed without the other (for example two numbered points about different functions); count each point as a finding, label them `<thread> (a)`, `(b)`, and name the split threads in the report. Parts of one problem (the fix and the test for it, two places of the same mistake) stay one finding.
+
+Count every thread, resolved or not, so the count of threads matches `root_count` (the extra findings from split threads are reported next to it), and report how many are resolved and how many are outdated. Resolving a thread does not show that its finding was handled (bots and people resolve threads for other reasons), so step 3 evaluates resolved threads too; see "Resolved threads" there.
 
 ### Count the findings listed in summaries
 
@@ -194,9 +224,9 @@ Read the "Comment Retrieval Verification" template in [report-templates.md](refe
 
 Evaluate every review comment counted in step 2.5 yourself, whatever priority the reviewer gave it. The number of findings you evaluate must match step 2.5; a mismatch means one was dropped:
 
-- Inline comments: every thread counted in step 2.5, resolved or not (11 threads means 11 evaluated), plus each reply counted as a finding of its own.
+- Inline comments: every thread counted in step 2.5, resolved or not (11 threads means 11 evaluated), plus each reply counted as a finding of its own and the extra findings of split threads.
 - Review summaries: every one verified in step 2.5 is read, and the findings in it are evaluated one by one, as duplicates of inline comments or as findings that exist only in a summary (below). A summary is not one more item on top of its findings.
-- General comments: the number classified as review feedback. Do not evaluate bot trigger commands or automated notices, and make sure the excluded count and reasons are in the report.
+- General comments: every one classified as review feedback is read, and the findings in it are evaluated like the findings in a review summary. Do not evaluate bot trigger commands, outcome reports, or automated notices, and make sure the excluded count and reasons are in the report.
 - Findings listed in summaries: the number of findings that exist only in a summary, including the ones filled in from earlier summaries. Evaluating a summary as a single item does not make the counts match.
 - CI failures: the failed checks classified as a defect in the change.
 
@@ -241,9 +271,17 @@ An Issue body can quote the reviewer's text, so write it to a file as "Text pass
 
 If neither holds up, the finding is not addressed; decide FIX NOW, DEFER, or SKIP as usual. A finding that was wrong from the start is SKIP, not ALREADY ADDRESSED.
 
+**When a reported commit is not in the head**: a reply or an outcome report may name a fix commit that the head does not contain. Check each one you rely on with `git merge-base --is-ancestor <sha> <head_sha>` (`git rev-parse --verify '<sha>^{commit}'` first tells you whether the object exists at all and whether a short SHA is unique). When the check fails:
+
+1. The usual causes are a rewritten branch (rebase, force push, squashing the branch's commits) and a report written before its commit was pushed. A different repository's SHA, or a hex string that is not a commit (a run id), also fails.
+2. Look for the commit that replaced it in `git log --format='%h %s' <commit>..<head_sha> -- <path>` (`<commit>` as in the first form of evidence above), by subject and by diff. If the old object can still be read, compare patch ids: `git show <sha> | git patch-id --stable` against the same for each candidate. A matching commit in the head is the fix commit.
+3. If no commit matches, fall back to the code at the head (the second form of evidence above).
+4. Cite only a commit that is in the head, or the code location. Never cite the missing SHA as the fix. In the analysis and the step 8 report, write that the reported SHA is not in the head and what you used instead.
+5. If neither a replacing commit nor the code at the head shows the fix, the finding is not addressed; evaluate it as usual.
+
 **Resolved threads**: evaluate them as well, because resolving a thread does not show that its finding was handled.
 
-- A resolved thread that already has a reply reporting an outcome (a decision with its fix commit, reason, or tracking URL): carry that decision over, marked "reported earlier", after checking that it still holds at the head (the fix commit is in the head and addresses the finding; the tracking URL exists). An earlier fix counts as ALREADY ADDRESSED, since nothing is left to change in this run; a SKIP or DEFER keeps its decision. If it no longer holds, evaluate the thread from scratch.
+- A resolved thread that already has a reply reporting an outcome (a decision with its fix commit, reason, or tracking URL): carry that decision over, marked "reported earlier", after checking that it still holds at the head (the fix commit is in the head and addresses the finding, see "When a reported commit is not in the head"; the tracking URL exists). An earlier fix counts as ALREADY ADDRESSED, since nothing is left to change in this run; a SKIP or DEFER keeps its decision. If it no longer holds, evaluate the thread from scratch.
 - A resolved thread without such a reply: evaluate it like an open one. Step 7 does not reopen or reply to it unless this run fixes it (FIX NOW); every other decision on it goes only into the step 8 report.
 
 **Outdated threads** (`is_outdated: true`): the code the comment points at changed after the comment was made. That does not show the finding was handled; evaluate the thread like any other, resolved or not:
@@ -254,6 +292,16 @@ If neither holds up, the finding is not addressed; decide FIX NOW, DEFER, or SKI
 4. Write in the analysis where the code is now (`path:line` at the head, or that it was removed), so that the reply in step 7 can point at it. Reply to and resolve an outdated thread the same way as any other thread.
 
 **Policies in trigger comments**: general comments classified as "bot trigger commands with a policy" carry decisions a person already made about the findings (fix this one, leave that one, keep the change minimal). Apply them: when a policy settles a finding, the decision follows it and the reasoning cites the comment URL. When two policies disagree, the newer one wins. A policy may name a finding that no longer exists at the head; say so rather than apply it. If a policy leaves unfixed a finding you judge to be a real defect, do not override the policy silently; raise the conflict in the question at the end of this step (for a merged or closed PR, in the step 8 report).
+
+**Outcome reports**: general comments classified as outcome reports say what was done about named findings. Treat each outcome in them like a thread reply that reports an outcome (see "Resolved threads"): match it to the finding it names, check that it holds at the head (a fix commit in the head that addresses the finding, see "When a reported commit is not in the head", or the code at the head; a reason that still applies), and carry the decision over marked "reported earlier" with the comment URL. If it does not hold, evaluate the finding from scratch. An outcome report never adds a finding, and a finding it does not mention is evaluated as usual. It does not count as an outcome already reported in step 7, which only looks for comments by the account you are using (pr-reply step 5e).
+
+**Mixed decisions in one thread**: a single finding can end up with more than one decision, for example the reviewer's main point fixed and a secondary suggestion left by a trigger-comment policy, or part of the change fixed and the rest deferred.
+
+- When the parts are separate problems, split the thread as step 2.5 describes and give each finding its own decision.
+- Otherwise keep one finding, and record a decision for each part in the analysis ("Part 1: FIX NOW in `abc1234`; part 2: SKIP, by the policy in <comment URL>").
+- For the count per decision, count the finding under the decision of what is left undone: DEFER if any part is deferred, otherwise SKIP if any part is skipped, otherwise FIX NOW if this run fixes any part, otherwise ALREADY ADDRESSED. Name the mixed findings under the count so the reader sees both parts.
+- The reply in step 7 states every part with its own evidence or reason (see pr-reply step 5f). The thread is resolved unless one part is a DEFER without a tracking URL.
+- When an earlier reply already reports mixed outcomes, carry over each part separately; a part that no longer holds is evaluated from scratch.
 
 ### For EACH review comment, analyze and report:
 
@@ -272,18 +320,21 @@ If neither holds up, the finding is not addressed; decide FIX NOW, DEFER, or SKI
 5. **Your decision**: Fix now / Already addressed (with the fix commit or the code location) / Defer to Task X or Issue #N / Defer with a new Issue / Skip entirely
 6. **Reasoning**: Explain WHY based on the assessment above (never cite the category as a reason)
 
-Read [evaluation-examples.md](references/evaluation-examples.md) for nine example analyses in this format (fix now, defer to a task, skip a false positive, skip a scenario that cannot happen, defer with a new Issue, already addressed, an outdated thread whose problem is still at the head).
+Read [evaluation-examples.md](references/evaluation-examples.md) for eleven example analyses in this format (fix now, defer to a task, skip a false positive, skip a scenario that cannot happen, defer with a new Issue, already addressed, an outdated thread whose problem is still at the head, a reported commit missing from the head, and mixed decisions in one thread).
 
 ### Present your analysis BEFORE making changes
 
 After evaluating all comments, present your complete analysis to the user with:
-- **Count summary**: "Evaluated X findings: Y critical, Z issues, W suggestions, U unlabeled" (mapped as in "Mapping a reviewer's severity onto the category"); also give the number per decision (FIX NOW, ALREADY ADDRESSED, DEFER, SKIP)
+- **Count summary**: "Evaluated X findings: Y critical, Z issues, W suggestions, U unlabeled, C CI failures" (mapped as in "Mapping a reviewer's severity onto the category"); also give the number per decision (FIX NOW, ALREADY ADDRESSED, DEFER, SKIP). Use the "Count summary" template in [report-templates.md](references/report-templates.md). X counts each finding once:
+  - Included: inline threads (resolved or not, outdated or not), the extra findings of split threads, replies raising a new finding, findings that appear only in a summary or a general comment classified as review feedback (including the ones filled in from earlier summaries), and CI failures evaluated as findings
+  - Not included: duplicates of inline comments (they are counted through the inline thread), the summaries and general comments themselves (only the findings in them count), findings recorded as "omitted, not identified" or never posted, praise, and every comment not evaluated (trigger commands, policies, outcome reports, notices, conversation)
+  - Both breakdowns add up to X: Y + Z + W + U + C = X, and the four decisions add up to X
 - Summary table of all issues with your decisions
 - Which fixes you'll implement
 - Which you'll defer or skip and why, and the Issues you propose to create
 
 **Verification before proceeding**:
-- Confirm: "I have evaluated all [count] inline threads ([count] resolved) and [count] replies raising new findings, [count] review summaries, [count] general comments classified as review feedback ([count] not evaluated), [count] findings that appear only in summaries ([count] filled in from earlier summaries), and [count] CI failures, as verified in step 2.5"
+- Confirm: "I have evaluated all [count] inline threads ([count] resolved, [count] extra findings from split threads) and [count] replies raising new findings, [count] review summaries, [count] general comments classified as review feedback ([count] not evaluated), [count] findings that appear only in summaries ([count] filled in from earlier summaries), and [count] CI failures, as verified in step 2.5"
 - If counts don't match, stop and go back to retrieve missing comments
 
 For a merged or closed PR, stop here and go to step 8 (see step 1). Otherwise, **ask the user to confirm the decisions with the question tool before proceeding with fixes** (`AskUserQuestion` in Claude Code; see [runtime.md](../../references/runtime.md)). Text written earlier in the same turn may not be shown while the question is open, so put the count summary, each finding's proposed decision, and the Issues you propose to create in the question and the option descriptions. Do not end the turn with a question in prose.
@@ -338,11 +389,12 @@ Review summaries, general comments, and CI failures have no reply thread and can
 
 ## 8. Final report
 
-Report to the user what was fixed (with commit SHAs), what was already addressed (with the fix commit or code location), what was skipped and why, and what was deferred with its Issue or task URL. List separately every deferred finding without an Issue (step 3, rule 4), with its thread URL (left unresolved), the reason it was deferred, and why no Issue was created, so that nothing deferred is left untracked.
+Fill in the "Final report" template in [report-templates.md](references/report-templates.md). Report to the user what was fixed (with commit SHAs), what was already addressed (with the fix commit or code location), what was skipped and why, and what was deferred with its Issue or task URL. List separately every deferred finding without an Issue (step 3, rule 4), with its thread URL (left unresolved), the reason it was deferred, and why no Issue was created, so that nothing deferred is left untracked.
 
 Also report:
 
 - CI: failed checks not evaluated because the failure was transient or in the infrastructure, with each check's URL and the cause you read in the log (propose a rerun; do not rerun), and checks still pending.
 - How you counted the findings filled in from earlier summaries (step 2.5), and the policies from trigger comments you followed, with their URLs.
 - Decisions on threads that were already resolved and were not replied to (step 3, "Resolved threads").
-- For a merged or closed PR (step 1): the evaluation only, plus the findings that still need a fix as proposals for an Issue or a new PR. Nothing was changed or posted.
+- Reported commits that are not in the head, and what you cited instead (step 3, "When a reported commit is not in the head").
+- For a merged or closed PR (step 1): the evaluation only, whether each review bot reviewed the final head, and the findings that still need a fix as proposals for an Issue or a new PR, each with the place on the base branch and the SHA you read. Findings fixed on the base branch after the merge are listed with that commit. Nothing was changed or posted.
