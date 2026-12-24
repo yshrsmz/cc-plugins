@@ -8,7 +8,9 @@
     "state": "open",
     "draft": false,
     "merged_at": null,
-    "closed_at": null
+    "closed_at": null,
+    "base_ref": "main",
+    "merge_commit_sha": null
   },
   "viewer": "me",
   "inline_comments": [

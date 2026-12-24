@@ -6,7 +6,7 @@
 # （chmod はしない。bash に渡して実行する）
 #
 # 取得するもの:
-#   - pulls/{N}             … head SHA、URL、状態（open / closed / merged）
+#   - pulls/{N}             … head SHA、URL、状態（open / closed / merged）、ベースブランチ、マージのコミット
 #   - pulls/{N}/comments    … インラインコメント
 #   - pulls/{N}/reviews     … レビューサマリー
 #   - issues/{N}/comments   … 一般コメント（多くのレビューボットがサマリーをここに書く）
@@ -122,7 +122,11 @@ jq -n \
       state: (if $pull[0].merged_at != null then "merged" else $pull[0].state end),
       draft: ($pull[0].draft // false),
       merged_at: $pull[0].merged_at,
-      closed_at: $pull[0].closed_at
+      closed_at: $pull[0].closed_at,
+      base_ref: ($pull[0].base.ref // null),
+      # 開いている PR の merge_commit_sha は GitHub が試しに作ったマージの結果で、ベースブランチには無い。
+      # マージ済みのときだけ渡す。
+      merge_commit_sha: (if $pull[0].merged_at != null then $pull[0].merge_commit_sha else null end)
     },
     viewer: $viewer[0].login,
     inline_comments: ($inline[0] | add // []),

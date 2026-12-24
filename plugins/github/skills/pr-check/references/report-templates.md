@@ -22,6 +22,7 @@ Create a summary table like this before evaluating:
 ### Inline Comments Retrieved:
 - Total count: X comments (threads: X, of which resolved: X and outdated: X; replies: X)
 - Replies raising a new finding: X [list / none]
+- Threads split into several findings: [thread and its points (a), (b) / none] (extra findings: X)
 - Reviewers: [list all reviewer names including bots, one per `reviewer`]
 - Breakdown by reviewer (from `participants`; name the logins when there are several):
   - copilot-pull-request-reviewer[bot] (logins: Copilot, copilot-pull-request-reviewer[bot]): X comments
@@ -41,6 +42,7 @@ Create a summary table like this before evaluating:
 - **Not evaluated: X** (with reasons)
   - Bot trigger commands: X
   - Bot trigger commands with a policy: X (the policies are listed below)
+  - Outcome reports: X [author and comment URL; checked in step 3]
   - Automated notices and linkbacks: X
   - Conversation: X
 - Edited (updated_at != created_at): [author with created / updated / none]
@@ -72,7 +74,8 @@ Check that total retrieved = evaluated + not evaluated (a difference means a com
 - Commit match: ✅ match (responded) / ❌ no match (not yet responded) / N/A (unknown)
 - Latest re-review request: [time / none]
 - updated_at of the bot's summary: [time]
-- Verdict: ✅ responded / ⏳ not yet responded / ❓ undecidable (ask the user) / N/A
+- Verdict (open PR): ✅ responded / ⏳ not yet responded / ❓ undecidable (ask the user) / N/A
+- Verdict (merged or closed PR): ✅ reviewed the final head / ➖ final head not reviewed (last reviewed: [sha], commits the PR added after it: X / not in the head's history) / ❓ undecidable (reported, not asked) / N/A
 - Based on: [review commit_id / summary SHA / updated_at plus summary content]
 
 ### Verification Status:
@@ -91,6 +94,78 @@ Check that total retrieved = evaluated + not evaluated (a difference means a com
 
 Move on to evaluation once every checkbox is marked.
 ```
+
+## Count summary (step 3)
+
+Present this with the analysis, before the question that confirms the decisions:
+
+```
+## Count Summary
+
+Evaluated X findings: Y critical, Z issues, W suggestions, U unlabeled, C CI failures
+
+- Inline threads: X (resolved: X, outdated: X; extra findings from split threads: X)
+- Replies raising a new finding: X
+- Findings only in a summary or a general comment: X (filled in from earlier summaries: X)
+- CI failures evaluated as findings: X
+- Not counted: duplicates of inline comments: X, omitted and not identified: X, never posted: X
+
+Decisions: FIX NOW X, ALREADY ADDRESSED X (reported earlier: X), DEFER X (without an Issue: X), SKIP X
+Mixed decisions: [finding - its parts and their decisions / none]
+```
+
+The first two lines and the decisions each add up to X. "Reported earlier" counts decisions carried over from a reply or an outcome report.
+
+## Final report (step 8)
+
+```
+## PR Check Report
+
+- PR: [url] (open / merged / closed), head [sha]
+- Count summary: [the "Evaluated X findings" line and the decisions line from step 3]
+
+### Fixed
+- [finding] - [commit sha] - [thread URL / summary it came from]
+
+### Already Addressed
+- [finding] - [fix commit / path:line at the head] - [reported earlier: comment URL (for a thread reply, `<PR url>#discussion_r<comment_id>`) / none]
+
+### Skipped
+- [finding] - [reason] (policy: [comment URL] / none)
+
+### Deferred
+- [finding] - [Issue or task URL]
+
+### Deferred Without an Issue
+- [finding] - [thread URL, left unresolved / no thread] - [why it was deferred] - [why no Issue was created] / none
+
+### Mixed Decisions
+- [finding] - [each part and its decision] / none
+
+### Reported Commits Not in the Head
+- [reply or comment URL] - [reported sha you relied on] - [cited instead: commit / path:line] / none
+
+### CI
+- Not evaluated (transient or infrastructure): [name] ([url]) - [cause from the log] - rerun proposed / none
+- Pending: [names / none]
+
+### Counting and Policies
+- Filled in from earlier summaries: [stated count, summaries read, matched on] / none
+- Policies followed: [comment URL - policy] / none
+- Already resolved, not replied to (open PR only): [finding - decision] / none
+
+### Merged or Closed PR Only
+- Nothing was changed or posted.
+- Review bots on the final head: [bot - ✅ / ➖ (last reviewed sha, commits the PR added after it) / ❓]
+- Base branch: [base_ref] at [sha read] / not checked (no finding needed it)
+- Merge commit on the base branch: [merge_commit_sha] / replaced by [sha] (the base branch was rewritten) / not found / not checked
+- Proposals for an Issue or a new PR:
+  - [finding] - [path:line on the base branch] - [why it still holds] - [the change you would make]
+- Fixed on the base branch after the merge: [finding - commit] / none
+- Not applicable to the base branch (closed without merging): [finding] / none
+```
+
+Leave out the "Merged or Closed PR Only" section for an open PR. Write "none" for an empty section rather than dropping it.
 
 ## Preventive Update Proposals (step 3.5)
 
