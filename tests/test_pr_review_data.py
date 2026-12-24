@@ -361,6 +361,8 @@ class SummarizeTests(unittest.TestCase):
 
         self.assertEqual(pr["state"], "open")
         self.assertIsNone(pr["merged_at"])
+        self.assertEqual(pr["base_ref"], "main")
+        self.assertIsNone(pr["merge_commit_sha"])
 
     def test_counts_inline_thread_roots_apart_from_replies(self):
         inline = self.summarize()["inline_comments"]
@@ -639,9 +641,10 @@ class FetchTests(unittest.TestCase):
     def pages(self):
         base = "repos/octo/widgets"
         return {
-            f"{base}/pulls/12": [{"head": {"sha": HEAD}, "html_url": "https://github.com/octo/widgets/pull/12",
+            f"{base}/pulls/12": [{"head": {"sha": HEAD}, "base": {"ref": "main"},
+                                  "html_url": "https://github.com/octo/widgets/pull/12",
                                   "state": "closed", "draft": False, "merged_at": "2026-01-02T00:00:00Z",
-                                  "closed_at": "2026-01-02T00:00:00Z"}],
+                                  "closed_at": "2026-01-02T00:00:00Z", "merge_commit_sha": "9" * 40}],
             # 2 ページに分かれた応答を 1 つの配列に平らにすること。
             f"{base}/pulls/12/comments": [[{"id": 1}, {"id": 2}], [{"id": 3}]],
             f"{base}/pulls/12/reviews": [[{"id": 4}], [{"id": 5}]],
@@ -662,7 +665,8 @@ class FetchTests(unittest.TestCase):
         self.assertEqual(bundle["pr"], {"owner": "octo", "repo": "widgets", "number": 12, "head_sha": HEAD,
                                         "url": "https://github.com/octo/widgets/pull/12", "state": "merged",
                                         "draft": False, "merged_at": "2026-01-02T00:00:00Z",
-                                        "closed_at": "2026-01-02T00:00:00Z"})
+                                        "closed_at": "2026-01-02T00:00:00Z", "base_ref": "main",
+                                        "merge_commit_sha": "9" * 40})
         self.assertEqual(bundle["viewer"], "me")
         self.assertEqual([c["id"] for c in bundle["inline_comments"]], [1, 2, 3])
         self.assertEqual([r["id"] for r in bundle["reviews"]], [4, 5])
@@ -683,6 +687,21 @@ class FetchTests(unittest.TestCase):
 
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(json.loads(result.stdout)["pr"]["state"], expected)
+
+    def test_passes_the_merge_commit_only_for_a_merged_pr(self):
+        # 開いている PR の merge_commit_sha は試しに作ったマージで、ベースブランチには無い。
+        for state, merged_at, expected in (("open", None, None), ("closed", None, None),
+                                           ("closed", "2026-01-02T00:00:00Z", "9" * 40)):
+            with self.subTest(state=state, merged_at=merged_at):
+                pages = self.pages()
+                pages["repos/octo/widgets/pulls/12"][0].update(state=state, merged_at=merged_at)
+
+                result = self.fetch(pages, "octo", "widgets", "12")
+
+                self.assertEqual(result.returncode, 0, result.stderr)
+                pr = json.loads(result.stdout)["pr"]
+                self.assertEqual(pr["merge_commit_sha"], expected)
+                self.assertEqual(pr["base_ref"], "main")
 
     def test_fails_without_a_head_sha(self):
         # head が取れないと CI を取る先が決まらない。空の CI を返さずに失敗する。
