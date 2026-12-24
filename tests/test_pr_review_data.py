@@ -197,6 +197,7 @@ class SummarizeTests(unittest.TestCase):
 
         self.assertEqual(bot["commit_check"], {"result": "unknown", "basis": "none"})
         self.assertEqual(bot["review_commit_check"], "none")
+        self.assertIsNone(bot["last_reviewed_commit"])
 
     def test_reads_the_reviewed_sha_from_an_html_comment_not_head(self):
         # 同じ HTML コメントの head= は拾わず、reviewed= を読む。
@@ -218,6 +219,16 @@ class SummarizeTests(unittest.TestCase):
         self.assertEqual(review["review_commit_check"], "no_match")
         self.assertEqual(review["sha_check"], "match")
         self.assertEqual(review["commit_check"], {"result": "match", "basis": "summary_sha"})
+
+    def test_takes_the_last_reviewed_commit_from_the_latest_activity(self):
+        # その場で編集された一般コメント（308）が、それより前の formal review（207）より新しい commit を指す。
+        self.assertEqual(self.bot(self.summarize(), "review-agent[bot]")["last_reviewed_commit"], HEAD)
+
+        # formal review が最後に動いたものなら、その commit_id を使う。
+        bundle = copy.deepcopy(BUNDLE)
+        bundle["issue_comments"] = [c for c in bundle["issue_comments"] if c["id"] != 308]
+        review = next(r for r in bundle["reviews"] if r["id"] == 207)
+        self.assertEqual(self.bot(self.summarize(bundle), "review-agent[bot]")["last_reviewed_commit"], review["commit_id"])
 
     def test_matches_a_short_sha_by_prefix(self):
         bundle = copy.deepcopy(BUNDLE)
@@ -627,6 +638,7 @@ class OverviewTests(unittest.TestCase):
             with self.subTest(bot=bot["author"]):
                 seen = next(b for b in overview["re_review"]["bots"] if b["author"] == bot["author"])
                 self.assertEqual(seen["review_commit_ids"], bot["review_commit_ids"])
+                self.assertEqual(seen["last_reviewed_commit"], bot["last_reviewed_commit"])
                 self.assertEqual(seen["reviewed_shas"], bot["reviewed_shas"])
         self.assertTrue(any(b["review_commit_ids"] for b in overview["re_review"]["bots"]))
 

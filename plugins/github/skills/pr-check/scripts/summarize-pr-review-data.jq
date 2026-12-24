@@ -213,6 +213,10 @@ def ci_bucket($status; $conclusion):
              elif $review_check == "no_match" then {result: "no_match", basis: "review_commit_id"}
              elif $sha_check == "no_match" then {result: "no_match", basis: "summary_sha"}
              else {result: "unknown", basis: "none"} end),
+           # 最後にレビューした commit。最終の head をレビューしていないとき、その後の commit を数える起点にする。
+           # formal review の commit_id と本文の SHA を区別せず、最後に動いたものから取る。
+           # その場で編集されたサマリーが、より前の formal review より新しい commit を指すことがあるため。
+           last_reviewed_commit: ([$s[] | (.review_commit_id // .reviewed_sha) | select(. != null)] | first),
            review_commit_check: $review_check,
            review_commit_ids: $commit_ids,
            sha_check: $sha_check,

@@ -174,7 +174,7 @@ A merged or closed PR gets no more pushes, so nothing is waited for; ⏳ does no
 | `commit_check.result` | Verdict |
 | --- | --- |
 | `match` | ✅ Reviewed the final head |
-| `no_match` | ➖ The final head was not reviewed. Name the last commit it reviewed (`review_commit_ids[0]` or `reviewed_shas[0]`) and count the commits after it, leaving out merges from the base branch: `git log --oneline --no-merges <that commit>..<head_sha>`. If that commit is not in the head's history (`git merge-base --is-ancestor` fails; the branch was rewritten after the review), say so instead of counting |
+| `no_match` | ➖ The final head was not reviewed. Name the last commit it reviewed (`last_reviewed_commit`: the commit named by the review or summary with the latest activity, whichever source it comes from) and count the commits the PR added after it: `git log --oneline --first-parent --no-merges <that commit>..<head_sha>` (`--first-parent` keeps the commits a merge from the base branch brought in out of the count, and `--no-merges` the merge itself). If that commit is not in the head's history (`git merge-base --is-ancestor` fails; the branch was rewritten after the review), say so instead of counting |
 | `unknown` | Check 2 as above. If it does not settle it, report ❓ undecidable; do not ask the user, since nothing depends on it |
 
 A ➖ is not a defect and does not change any decision in step 3; it tells the reader which commits went in without this bot's review.

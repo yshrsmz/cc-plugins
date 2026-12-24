@@ -74,7 +74,7 @@ def review_entry: {id, author, reviewer, submitted_at, state, commit_id, body_ch
     requested_at: .re_review.requested_at,
     requested_at_source: .re_review.requested_at_source,
     bots: [.re_review.bots[] | {
-      author, logins, commit_check, review_commit_check, review_commit_ids, sha_check, reviewed_shas,
+      author, logins, commit_check, last_reviewed_commit, review_commit_check, review_commit_ids, sha_check, reviewed_shas,
       latest: (.summaries[0] | {source, id, updated_at, edited, edit_delay_seconds, after_request})
     }]
   }
