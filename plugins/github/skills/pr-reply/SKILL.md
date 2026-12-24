@@ -151,16 +151,16 @@ Leave out every finding whose outcome one of those comments already reports with
 gh pr comment {PR_NUMBER} --body-file <file containing the comment>
 ```
 
-### f. Mixed decisions in one thread — one reply that states every part:
+### f. Mixed decisions or split findings in one thread — one reply that states every part:
 
-Post a single reply in the thread, with one line per part in the forms of a to c (label each line `Part 1`, `Part 2`, …):
+A finding with mixed decisions, and the findings of a split thread (`<thread> (a)`, `(b)`, which share one thread ID), are handled as one thread: never reply to or resolve the findings of a split thread one by one, or resolving after the first one hides an untracked deferral in another. Post a single reply in the thread, with one line per part or finding in the forms of a to c (label each line `Part 1`, `Part 2`, … or `(a)`, `(b)`, …):
 
 ```
 Part 1: Fixed in {commit_short_hash}. {1-line summary}
 Part 2: Deferred: {reason}. Tracked in {Issue or task URL}.
 ```
 
-Then resolve the thread as in d, unless one part is a DEFER without a tracking URL; that thread stays unresolved and the part goes under "Deferred without an Issue". For the already-replied check, the thread counts as replied only when an earlier reply reports every part with the same decision and details.
+Then resolve the thread as in d, unless one part or finding is a DEFER without a tracking URL; that thread stays unresolved and the part goes under "Deferred without an Issue". For the already-replied check, the thread counts as replied only when an earlier reply reports every part or finding with the same decision and details, where a part reported as FIX NOW whose decision is now ALREADY ADDRESSED with that same fix commit counts as the same (as in e).
 
 ### Rules:
 
@@ -169,7 +169,7 @@ Then resolve the thread as in d, unless one part is a DEFER without a tracking U
 - **SKIP**: Reply with skip reason, then resolve the thread
 - **DEFER with a tracking URL**: Reply with defer reason and the URL of the Issue or task that tracks it, then resolve the thread. Never reply only "will fix in a separate PR"
 - **DEFER without a tracking URL**: Reply with defer reason and why no Issue was created. Do NOT resolve; list it under "Deferred without an Issue"
-- **Mixed decisions**: One reply with every part (f); resolve unless a part is a DEFER without a tracking URL
+- **Mixed decisions and split threads**: One reply with every part or finding (f); resolve unless one of them is a DEFER without a tracking URL
 - **Already resolved**: Skip entirely (note in summary), unless this run fixed it (FIX NOW): then reply with the fix commit and leave it resolved
 - **Already replied**: Do not reply again; resolve the thread if it is still unresolved, except a DEFER without a tracking URL (note in summary)
 - **Execution order**: Process one comment at a time (reply first, then resolve unless it is a DEFER without a tracking URL)
