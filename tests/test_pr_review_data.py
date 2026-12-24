@@ -619,6 +619,17 @@ class OverviewTests(unittest.TestCase):
         self.assertEqual(overview["ci"]["by_result"], summary["ci"]["by_result"])
 
 
+    def test_keeps_the_commits_each_bot_reviewed(self):
+        # マージ済みの PR で、最後にレビューした commit を概要だけから名指せるようにする。
+        summary, overview = self.overview()
+
+        for bot in summary["re_review"]["bots"]:
+            with self.subTest(bot=bot["author"]):
+                seen = next(b for b in overview["re_review"]["bots"] if b["author"] == bot["author"])
+                self.assertEqual(seen["review_commit_ids"], bot["review_commit_ids"])
+                self.assertEqual(seen["reviewed_shas"], bot["reviewed_shas"])
+        self.assertTrue(any(b["review_commit_ids"] for b in overview["re_review"]["bots"]))
+
 class FetchTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="pr-review-data-test-")

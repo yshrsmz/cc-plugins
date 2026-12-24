@@ -75,7 +75,7 @@ Check that total retrieved = evaluated + not evaluated (a difference means a com
 - Latest re-review request: [time / none]
 - updated_at of the bot's summary: [time]
 - Verdict (open PR): ✅ responded / ⏳ not yet responded / ❓ undecidable (ask the user) / N/A
-- Verdict (merged or closed PR): ✅ reviewed the final head / ➖ final head not reviewed (last reviewed: [sha], commits after it: X / not in the head's history) / ❓ undecidable (reported, not asked) / N/A
+- Verdict (merged or closed PR): ✅ reviewed the final head / ➖ final head not reviewed (last reviewed: [sha], commits after it, merges left out: X / not in the head's history) / ❓ undecidable (reported, not asked) / N/A
 - Based on: [review commit_id / summary SHA / updated_at plus summary content]
 
 ### Verification Status:
@@ -128,7 +128,7 @@ The first two lines and the decisions each add up to X. "Reported earlier" count
 - [finding] - [commit sha] - [thread URL / summary it came from]
 
 ### Already Addressed
-- [finding] - [fix commit / path:line at the head] - [reported earlier: comment URL / none]
+- [finding] - [fix commit / path:line at the head] - [reported earlier: comment URL (for a thread reply, `<PR url>#discussion_r<comment_id>`) / none]
 
 ### Skipped
 - [finding] - [reason] (policy: [comment URL] / none)
@@ -143,7 +143,7 @@ The first two lines and the decisions each add up to X. "Reported earlier" count
 - [finding] - [each part and its decision] / none
 
 ### Reported Commits Not in the Head
-- [reply or comment URL] - [reported sha] - [cited instead: commit / path:line] / none
+- [reply or comment URL] - [reported sha you relied on] - [cited instead: commit / path:line] / none
 
 ### CI
 - Not evaluated (transient or infrastructure): [name] ([url]) - [cause from the log] - rerun proposed / none
@@ -152,12 +152,13 @@ The first two lines and the decisions each add up to X. "Reported earlier" count
 ### Counting and Policies
 - Filled in from earlier summaries: [stated count, summaries read, matched on] / none
 - Policies followed: [comment URL - policy] / none
-- Already resolved, not replied to: [finding - decision] / none
+- Already resolved, not replied to (open PR only): [finding - decision] / none
 
 ### Merged or Closed PR Only
 - Nothing was changed or posted.
-- Review bots on the final head: [bot - ✅ / ➖ (last reviewed sha, commits after it) / ❓]
-- Base branch: [base_ref] at [sha read]
+- Review bots on the final head: [bot - ✅ / ➖ (last reviewed sha, commits after it, merges left out) / ❓]
+- Base branch: [base_ref] at [sha read] / not checked (no finding needed it)
+- Merge commit on the base branch: [merge_commit_sha] / replaced by [sha] (the base branch was rewritten) / not found / not checked
 - Proposals for an Issue or a new PR:
   - [finding] - [path:line on the base branch] - [why it still holds] - [the change you would make]
 - Fixed on the base branch after the merge: [finding - commit] / none

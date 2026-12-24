@@ -24,7 +24,7 @@ Evaluate every finding at `pr.head_sha` as for an open PR. Then check the base b
 
 1. Fetch the base branch: `git fetch origin <pr.base_ref>`. Read its current tip (`origin/<base_ref>`), not the base the PR started from.
 2. Find the code the finding points at on the base branch the same way as for an outdated thread (step 3, "Outdated threads", item 2): the file may have moved or changed since.
-3. For a merged PR, look for commits that touched it after the merge: `git log <pr.merge_commit_sha>..origin/<base_ref> -- <path>`. If one of them fixed the finding, it needs no proposal; name that commit in the report.
+3. For a merged PR, look for commits that touched it after the merge: `git log <pr.merge_commit_sha>..origin/<base_ref> -- <path>`. If one of them fixed the finding, it needs no proposal; name that commit in the report. First check that the merge commit is on the base branch (`git merge-base --is-ancestor <pr.merge_commit_sha> origin/<base_ref>`). If the base branch was rewritten after the merge, it is not: find the commit that took its place among the base branch's commits from around `pr.merged_at` (`git log --format='%h %ci %s' origin/<base_ref>`), by subject, and by patch id when the merge commit is not itself a merge, and start the range there. If none matches, skip this item and rely on the code at the base tip (item 5); say so in the report.
 4. For a closed PR that was not merged, its changes never reached the base branch. Propose a finding only when the problem exists on the base branch on its own (code the PR did not add); otherwise report it as not applicable.
 5. If the problem is still there, write the proposal with the place: `path:line` at `origin/<base_ref>`, and the SHA it pointed at when you read it (`git rev-parse origin/<base_ref>`).
 
@@ -64,7 +64,7 @@ The host comes from gh: for GitHub Enterprise, prefix both commands of the pipel
 
 ### Read a large output through the overview
 
-The overview (`overview.jq`) keeps the counts and lists in `summary.json` but replaces each body with its first line (`first_line`, HTML comments removed) and its length (`body_chars`). Three keys differ in shape: `ci.not_passing` lists only the checks whose `result` is `fail`, `cancel`, or `pending` (instead of `ci.items`); `inline_comments` has `edited_count` instead of the `edited` list and no `items` or `replies`; and each thread has `reply_count` and `reply_authors` instead of `replies`. Read those lists, and every body, from `summary.json`. Take the counts and the candidates for classification from the overview, then read the bodies by id, one item or one reviewer at a time:
+The overview (`overview.jq`) keeps the counts and lists in `summary.json` but replaces each body with its first line (`first_line`, HTML comments removed) and its length (`body_chars`). Four keys differ in shape: `ci.not_passing` lists only the checks whose `result` is `fail`, `cancel`, or `pending` (instead of `ci.items`); `inline_comments` has `edited_count` instead of the `edited` list and no `items` or `replies`; each thread has `reply_count` and `reply_authors` instead of `replies`; and each `re_review.bots[]` has `latest` (its newest summary, without the body) instead of `summaries`. Read those lists, and every body, from `summary.json`. Take the counts and the candidates for classification from the overview, then read the bodies by id, one item or one reviewer at a time:
 
 ```bash
 jq '.threads[] | select(.thread_id == "<thread_id>")' "$out/summary.json"
@@ -120,7 +120,7 @@ Issue comments mix review feedback with a lot of unrelated traffic. Retrieve all
 How to tell the bot comments apart:
 
 - A review bot's status comment that only says a review ran (the commit it reviewed, how many times it ran, a link to the review) is an automated notice with 0 findings, even though it comes from a reviewer. Its findings are in the review it links to. It can still be the summary that `re_review` reads the reviewed commit from.
-- worker-agent's result comment (a run's status, branch, and commits, then a summary of what it changed) is an automated notice when it only lists the changes, and an outcome report when it states an outcome per finding. One comment is one class; when it states outcomes for named findings, classify it as an outcome report.
+- worker-agent's result comment (a run's status, branch, and commits, then a summary of what it changed) is an automated notice when it only lists the changes, and an outcome report when it states an outcome per finding. A statement that covers a named set as a whole ("fixed all 7 low-severity findings of the latest summary") counts as an outcome for each finding in that set. One comment is one class; when it states outcomes for named findings, classify it as an outcome report.
 - A comment that answers a summary's findings one by one ("1. <finding>: fixed ...", "2. <finding>: left as is because ...") is an outcome report, whoever wrote it.
 - A comment that says only that work started ("Started working on the review comments") is an automated notice from a bot and conversation from a person.
 
@@ -174,7 +174,7 @@ A merged or closed PR gets no more pushes, so nothing is waited for; ⏳ does no
 | `commit_check.result` | Verdict |
 | --- | --- |
 | `match` | ✅ Reviewed the final head |
-| `no_match` | ➖ The final head was not reviewed. Name the last commit it reviewed (`review_commit_ids[0]` or `reviewed_shas[0]`) and count the commits after it: `git log --oneline <that commit>..<head_sha>`. If that commit is not in the head's history (`git merge-base --is-ancestor` fails; the branch was rewritten after the review), say so instead of counting |
+| `no_match` | ➖ The final head was not reviewed. Name the last commit it reviewed (`review_commit_ids[0]` or `reviewed_shas[0]`) and count the commits after it, leaving out merges from the base branch: `git log --oneline --no-merges <that commit>..<head_sha>`. If that commit is not in the head's history (`git merge-base --is-ancestor` fails; the branch was rewritten after the review), say so instead of counting |
 | `unknown` | Check 2 as above. If it does not settle it, report ❓ undecidable; do not ask the user, since nothing depends on it |
 
 A ➖ is not a defect and does not change any decision in step 3; it tells the reader which commits went in without this bot's review.
@@ -195,7 +195,7 @@ The unit for inline comments is the thread: `inline_comments.root_count` comment
 
 A thread is one finding even when it gets more than one decision (see "Mixed decisions in one thread" in step 3). Split it into findings only when its root raises separate problems that could each be fixed without the other (for example two numbered points about different functions); count each point as a finding, label them `<thread> (a)`, `(b)`, and name the split threads in the report. Parts of one problem (the fix and the test for it, two places of the same mistake) stay one finding.
 
-Count every thread, resolved or not, so the count of threads matches `root_count` (the extra findings from split threads are reported next to it), and report how many are resolved and how many are outdated. Resolving a thread does not show that its finding was handled (bots and people resolve threads for other reasons), so step 3 evaluates resolved threads too; see "Resolved threads" there.
+Two threads that raise the same problem (two reviewers, or one reviewer from two angles) are still two findings, each evaluated and replied to in its own thread; name them together ("same problem as thread N") in the report. Count every thread, resolved or not, so the count of threads matches `root_count` (the extra findings from split threads are reported next to it), and report how many are resolved and how many are outdated. Resolving a thread does not show that its finding was handled (bots and people resolve threads for other reasons), so step 3 evaluates resolved threads too; see "Resolved threads" there.
 
 ### Count the findings listed in summaries
 
@@ -293,7 +293,7 @@ If neither holds up, the finding is not addressed; decide FIX NOW, DEFER, or SKI
 
 **Policies in trigger comments**: general comments classified as "bot trigger commands with a policy" carry decisions a person already made about the findings (fix this one, leave that one, keep the change minimal). Apply them: when a policy settles a finding, the decision follows it and the reasoning cites the comment URL. When two policies disagree, the newer one wins. A policy may name a finding that no longer exists at the head; say so rather than apply it. If a policy leaves unfixed a finding you judge to be a real defect, do not override the policy silently; raise the conflict in the question at the end of this step (for a merged or closed PR, in the step 8 report).
 
-**Outcome reports**: general comments classified as outcome reports say what was done about named findings. Treat each outcome in them like a thread reply that reports an outcome (see "Resolved threads"): match it to the finding it names, check that it holds at the head (a fix commit in the head that addresses the finding, see "When a reported commit is not in the head", or the code at the head; a reason that still applies), and carry the decision over marked "reported earlier" with the comment URL. If it does not hold, evaluate the finding from scratch. An outcome report never adds a finding, and a finding it does not mention is evaluated as usual. It does not count as an outcome already reported in step 7, which only looks for comments by the account you are using (pr-reply step 5e).
+**Outcome reports**: general comments classified as outcome reports say what was done about named findings. Treat each outcome in them like a thread reply that reports an outcome (see "Resolved threads"): match it to the finding it names, check that it holds at the head (a fix commit in the head that addresses the finding, see "When a reported commit is not in the head", or the code at the head; a reason that still applies), and carry the decision over marked "reported earlier" with the comment URL. If it does not hold, evaluate the finding from scratch. An outcome report never adds a finding, and a finding it does not mention is evaluated as usual. Parts of it about findings that are not evaluated in this run (from earlier summaries that the latest one no longer lists or omits) are ignored. A report that names no commit (for example one written before its push) is checked against the code at the head; a commit named for the same change in another comment can be used once it passes the check in "When a reported commit is not in the head". It does not count as an outcome already reported in step 7, which only looks for comments by the account you are using (pr-reply step 5e).
 
 **Mixed decisions in one thread**: a single finding can end up with more than one decision, for example the reviewer's main point fixed and a secondary suggestion left by a trigger-comment policy, or part of the change fixed and the rest deferred.
 
@@ -395,6 +395,6 @@ Also report:
 
 - CI: failed checks not evaluated because the failure was transient or in the infrastructure, with each check's URL and the cause you read in the log (propose a rerun; do not rerun), and checks still pending.
 - How you counted the findings filled in from earlier summaries (step 2.5), and the policies from trigger comments you followed, with their URLs.
-- Decisions on threads that were already resolved and were not replied to (step 3, "Resolved threads").
-- Reported commits that are not in the head, and what you cited instead (step 3, "When a reported commit is not in the head").
+- For an open PR: decisions on threads that were already resolved and were not replied to (step 3, "Resolved threads").
+- Reported commits you relied on that are not in the head, and what you cited instead (step 3, "When a reported commit is not in the head").
 - For a merged or closed PR (step 1): the evaluation only, whether each review bot reviewed the final head, and the findings that still need a fix as proposals for an Issue or a new PR, each with the place on the base branch and the SHA you read. Findings fixed on the base branch after the merge are listed with that commit. Nothing was changed or posted.
