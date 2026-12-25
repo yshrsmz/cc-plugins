@@ -45,9 +45,10 @@ fi
 old_ref="$1"
 target_ref="$2"
 
-# git の引数に入るので、- で始まる値（オプションとして読まれる）と ref に使わない文字を通さない。
+# git の引数に入るので、空の値、- で始まる値（オプションとして読まれる）、空白や制御文字を含む値を通さない。
+# ref として正しいかは rev-parse に任せる。ブランチ名には + や ASCII 以外の文字も使える。
 for ref in "$old_ref" "$target_ref"; do
-  if ! [[ "$ref" =~ ^[A-Za-z0-9._/@^~][A-Za-z0-9._/@^~-]*$ ]]; then
+  if [ -z "$ref" ] || [[ "$ref" == -* ]] || [[ "$ref" =~ [[:space:][:cntrl:]] ]]; then
     echo "commit には SHA か ref を渡してください: $ref" >&2
     exit 2
   fi
@@ -129,13 +130,15 @@ else
 fi
 
 paths=()
-while IFS= read -r path; do
+# -z を付けないと、引用符や ASCII 以外の文字を含むファイル名は引用・エスケープされ、別のパスとして渡ってしまう。
+while IFS= read -r -d '' path; do
   [ -n "$path" ] && paths+=("$path")
-done < <(diff_of "$old_sha" --name-only)
+done < <(diff_of "$old_sha" --name-only -z)
 
 # 何も変えない commit（空の commit）は触れたファイルが無いので、ファイルでは絞らない。
 if [ "${#paths[@]}" -gt 0 ]; then
-  shas="$(git log --first-parent -m --format=%H "$range" -- "${paths[@]}")"
+  # ファイル名の * や : を pathspec の記法として読ませない。
+  shas="$(git --literal-pathspecs log --first-parent -m --format=%H "$range" -- "${paths[@]}")"
 else
   shas="$(git log --first-parent --format=%H "$range")"
 fi

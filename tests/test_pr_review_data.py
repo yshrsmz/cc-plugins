@@ -958,8 +958,30 @@ class FindReplacementCommitTests(unittest.TestCase):
 
         self.assertEqual((out["old"]["exists"], out["candidates"], out["match"]), (False, [], None))
 
+    def test_finds_a_commit_touching_a_file_with_a_quoted_name(self):
+        # git は ASCII 以外の文字や引用符を含むファイル名を -z なしでは引用する。そのまま渡すと別のパスになる。
+        self.git("checkout", "-q", "-b", "feat")
+        old = self.commit("修正 \"a\".txt", "b\n", "fix: add the file")
+        self.git("checkout", "-q", "main")
+        self.commit("c.txt", "c\n", "chore: add c")
+        new = self.commit("修正 \"a\".txt", "b\n", "fix: add the file")
+
+        out = self.found(old, "main")
+
+        self.assertEqual((out["match"], out["match_basis"]), (new, "patch_id"))
+
+    def test_accepts_branch_names_with_plus_signs_and_non_ascii_characters(self):
+        self.git("checkout", "-q", "-b", "feat")
+        old = self.commit("b.txt", "b\n", "fix: add b")
+        for branch in ("release/1.0+hotfix", "修正"):
+            with self.subTest(branch=branch):
+                self.git("checkout", "-q", "-b", branch, "main")
+                new = self.commit("b.txt", "b\n", "fix: add b")
+
+                self.assertEqual(self.found(old, branch)["match"], new)
+
     def test_rejects_arguments_that_look_like_options(self):
-        for args in (("--all", "main"), ("main", "-n1"), ("main",), ("main", "a b")):
+        for args in (("--all", "main"), ("main", "-n1"), ("main",), ("main", "a b"), ("", "main"), ("main", "a\tb")):
             with self.subTest(args=args):
                 self.assertEqual(self.find(*args).returncode, 2)
 
