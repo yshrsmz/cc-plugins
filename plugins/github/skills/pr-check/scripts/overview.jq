@@ -16,7 +16,7 @@ def first_line:
 
 def chars: (. // "") | length;
 
-def review_entry: {id, author, reviewer, submitted_at, state, commit_id, body_chars: (.body | chars), first_line: (.body | first_line)};
+def review_entry: {id, author, reviewer, submitted_at, state, commit_id, inline_root_ids, body_chars: (.body | chars), first_line: (.body | first_line)};
 
 {
   pr,
@@ -45,6 +45,8 @@ def review_entry: {id, author, reviewer, submitted_at, state, commit_id, body_ch
     head_line,
     original_line,
     side,
+    original_commit_id,
+    review_id,
     is_resolved,
     is_outdated,
     reply_count: (.replies | length),

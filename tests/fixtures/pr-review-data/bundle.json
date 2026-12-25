@@ -31,7 +31,9 @@
       "performed_via_github_app": null,
       "body": "Missing null check.",
       "commit_id": "abcdef1234567890abcdef1234567890abcdef12",
-      "original_commit_id": "0123456789abcdef0123456789abcdef01234567"
+      "original_commit_id": "0123456789abcdef0123456789abcdef01234567",
+      "pull_request_review_id": 204,
+      "diff_hunk": "@@ -8,3 +8,3 @@ def f(v):\n     if v:\n-        return v.name\n+        return v.title"
     },
     {
       "id": 102,
@@ -50,7 +52,8 @@
       "minimized_reason": "outdated",
       "body": "Hidden as outdated.",
       "commit_id": "abcdef1234567890abcdef1234567890abcdef12",
-      "original_commit_id": "0123456789abcdef0123456789abcdef01234567"
+      "original_commit_id": "0123456789abcdef0123456789abcdef01234567",
+      "pull_request_review_id": 204
     },
     {
       "id": 103,
@@ -106,7 +109,9 @@
       "performed_via_github_app": null,
       "body": "Why is this needed?",
       "commit_id": "abcdef1234567890abcdef1234567890abcdef12",
-      "original_commit_id": "0123456789abcdef0123456789abcdef01234567"
+      "original_commit_id": "0123456789abcdef0123456789abcdef01234567",
+      "pull_request_review_id": 201,
+      "diff_hunk": "@@ -5,3 +5,3 @@ def run():\n     x = load()\n-    y = x.get(\"a\")\n+    y = x[\"a\"]"
     }
   ],
   "reviews": [

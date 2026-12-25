@@ -14,6 +14,8 @@ SCRIPTS = ROOT / "plugins/github/skills/pr-check/scripts"
 FETCH = SCRIPTS / "fetch-pr-review-data.sh"
 SUMMARIZE = SCRIPTS / "summarize-pr-review-data.sh"
 OVERVIEW = SCRIPTS / "overview.jq"
+CHANGES_SINCE = SCRIPTS / "changes-since.jq"
+FIND_REPLACEMENT = SCRIPTS / "find-replacement-commit.sh"
 BUNDLE = json.loads((ROOT / "tests/fixtures/pr-review-data/bundle.json").read_text())
 HEAD = BUNDLE["pr"]["head_sha"]
 
@@ -627,6 +629,45 @@ class SummarizeTests(unittest.TestCase):
         self.assertEqual((copilot["is_bot"], copilot["at_head"]), (True, True))
         self.assertNotIn("me", states)
 
+    def test_links_each_summary_to_the_threads_submitted_with_it(self):
+        # サマリーが指摘の見出しを載せなくても、一緒に出されたスレッドの起点で照合できるようにする。
+        # 102 も 204 と一緒に出されたが、minimized なので数えない。
+        out = self.summarize()
+        reviews = {r["id"]: r for r in out["reviews"]["items"] + out["reviews"]["earlier"]}
+
+        self.assertEqual(reviews[204]["inline_root_ids"], [101])
+        self.assertEqual(reviews[201]["inline_root_ids"], [105])
+        self.assertEqual(reviews[206]["inline_root_ids"], [])
+        threads = {t["thread_id"]: t for t in out["threads"]}
+        self.assertEqual((threads["PRRT_1"]["review_id"], threads["PRRT_2"]["review_id"]), (204, 201))
+        items = {c["id"]: c for c in out["inline_comments"]["items"]}
+        self.assertEqual((items[101]["review_id"], items[103]["review_id"]), (204, None))
+
+    def test_leaves_replies_out_of_the_threads_of_a_summary(self):
+        # 返信も同じレビューで出されることがある。サマリーの指摘として数えるのはスレッドの起点だけ。
+        bundle = copy.deepcopy(BUNDLE)
+        bundle["inline_comments"][2]["pull_request_review_id"] = 204
+
+        reviews = {r["id"]: r for r in self.summarize(bundle)["reviews"]["items"]}
+
+        self.assertEqual(reviews[204]["inline_root_ids"], [101])
+
+    def test_keeps_the_diff_hunk_of_each_thread_root(self):
+        # outdated のスレッドでも、指摘したときのコードを git を使わずに読めるようにする。
+        threads = {t["thread_id"]: t for t in self.summarize()["threads"]}
+
+        self.assertEqual(threads["PRRT_2"]["diff_hunk"], BUNDLE["inline_comments"][4]["diff_hunk"])
+        self.assertTrue(threads["PRRT_2"]["diff_hunk"].endswith('y = x["a"]'))
+        self.assertEqual(threads["PRRT_1"]["diff_hunk"], BUNDLE["inline_comments"][0]["diff_hunk"])
+
+    def test_gives_no_diff_hunk_when_the_rest_root_is_missing(self):
+        bundle = copy.deepcopy(BUNDLE)
+        bundle["inline_comments"] = [c for c in bundle["inline_comments"] if c["id"] != 101]
+
+        thread = next(t for t in self.summarize(bundle)["threads"] if t["thread_id"] == "PRRT_1")
+
+        self.assertEqual((thread["diff_hunk"], thread["review_id"]), (None, None))
+
 
 class OverviewTests(unittest.TestCase):
     def overview(self, bundle=None):
@@ -682,6 +723,18 @@ class OverviewTests(unittest.TestCase):
         first = next(t for t in overview["threads"] if t["thread_id"] == "PRRT_1")
         self.assertEqual((first["reply_count"], first["reply_authors"]), (1, ["me"]))
 
+    def test_keeps_the_commit_and_review_of_each_thread_but_not_the_hunk(self):
+        # outdated のスレッドの確認に要る commit を概要だけで取れるようにする。ハンクは本文と同じく summary から読む。
+        summary, overview = self.overview()
+
+        for seen, full in zip(overview["threads"], summary["threads"]):
+            with self.subTest(thread=full["thread_id"]):
+                self.assertEqual(seen["original_commit_id"], full["original_commit_id"])
+                self.assertEqual(seen["review_id"], full["review_id"])
+                self.assertNotIn("diff_hunk", seen)
+        review = next(r for r in overview["reviews"]["items"] if r["id"] == 204)
+        self.assertEqual(review["inline_root_ids"], [101])
+
     def test_lists_only_checks_that_did_not_pass(self):
         summary, overview = self.overview()
 
@@ -702,6 +755,184 @@ class OverviewTests(unittest.TestCase):
                 self.assertEqual(seen["last_reviewed_commit"], bot["last_reviewed_commit"])
                 self.assertEqual(seen["reviewed_shas"], bot["reviewed_shas"])
         self.assertTrue(any(b["review_commit_ids"] for b in overview["re_review"]["bots"]))
+
+class ChangesSinceTests(unittest.TestCase):
+    def summary(self, bundle=None):
+        result = run(["bash", str(SUMMARIZE)], stdin=json.dumps(bundle or BUNDLE))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def changes(self, old, new):
+        with tempfile.TemporaryDirectory(prefix="changes-since-test-") as tmp:
+            paths = []
+            for name, value in (("old.json", old), ("new.json", new)):
+                path = Path(tmp) / name
+                path.write_text(json.dumps(value))
+                paths.append(str(path))
+            result = run(["jq", "-n", "--slurpfile", "old", paths[0], "--slurpfile", "new", paths[1],
+                          "-f", str(CHANGES_SINCE)])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def test_reports_nothing_when_nothing_changed(self):
+        out = self.changes(self.summary(), self.summary())
+
+        self.assertEqual((out["issue_comments"], out["inline_comments"], out["reviews"], out["threads"]), ([], [], [], []))
+        self.assertFalse(out["head"]["changed"])
+
+    def test_lists_comments_posted_or_edited_since(self):
+        later = copy.deepcopy(BUNDLE)
+        later["issue_comments"].append({"id": 320, "created_at": "2026-01-02T00:00:00Z", "updated_at": "2026-01-02T00:00:00Z",
+                                        "user": {"login": "me", "type": "User"}, "html_url": "u320", "body": "Outcomes"})
+        edited = next(c for c in later["issue_comments"] if c["id"] == 306)
+        edited["updated_at"] = "2026-01-02T01:00:00Z"
+        reply = copy.deepcopy(later["inline_comments"][2])
+        reply.update({"id": 130, "node_id": "PRRC_130", "created_at": "2026-01-02T00:00:00Z",
+                      "updated_at": "2026-01-02T00:00:00Z", "body": "Fixed in 7654321."})
+        later["inline_comments"].append(reply)
+
+        out = self.changes(self.summary(), self.summary(later))
+
+        self.assertEqual({(c["id"], c["change"]) for c in out["issue_comments"]}, {(320, "new"), (306, "edited")})
+        self.assertTrue(next(c for c in out["issue_comments"] if c["id"] == 320)["by_viewer"])
+        self.assertEqual([(c["id"], c["change"], c["thread_id"]) for c in out["inline_comments"]], [(130, "new", "PRRT_1")])
+
+    def test_lists_new_reviews_threads_and_resolve_changes(self):
+        later = copy.deepcopy(BUNDLE)
+        later["reviews"].append({"id": 230, "submitted_at": "2026-01-02T00:00:00Z", "commit_id": HEAD,
+                                 "user": {"login": "alice", "type": "User"}, "state": "COMMENTED", "body": "One more."})
+        later["review_threads"][0]["isResolved"] = True
+        later["review_threads"].append(thread("PRRT_9", 105))
+        later["pr"]["head_sha"] = "f" * 40
+
+        out = self.changes(self.summary(), self.summary(later))
+
+        self.assertEqual([r["id"] for r in out["reviews"]], [230])
+        self.assertEqual({(t["thread_id"], t["change"]) for t in out["threads"]}, {("PRRT_1", "resolved"), ("PRRT_9", "new")})
+        self.assertEqual((out["head"]["before"], out["head"]["after"], out["head"]["changed"]), (HEAD, "f" * 40, True))
+
+
+class FindReplacementCommitTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="find-replacement-test-")
+        self.repo = Path(self.tmp.name)
+        self.date = 1767225600
+        self.git("init", "-q", "-b", "main")
+        self.commit("a.txt", "a\n", "init")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def git(self, *args, date=None):
+        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com",
+                   GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com",
+                   GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
+        # rebase は author の時刻を残し、committer の時刻を変える。それを再現できるよう時刻を渡す。
+        self.date += 60
+        env["GIT_COMMITTER_DATE"] = f"{self.date} +0000"
+        env["GIT_AUTHOR_DATE"] = f"{date or self.date} +0000"
+        result = run(["git", "-C", str(self.repo), *args], env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.strip()
+
+    def commit(self, path, text, subject, date=None):
+        (self.repo / path).write_text(text)
+        self.git("add", path)
+        self.git("commit", "-q", "-m", subject, date=date)
+        return self.git("rev-parse", "HEAD")
+
+    def find(self, *args):
+        result = run(["bash", str(FIND_REPLACEMENT), *args], env=dict(os.environ, GIT_DIR=str(self.repo / ".git")))
+        return result
+
+    def found(self, old, target):
+        result = self.find(old, target)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def test_finds_a_rebased_commit_by_patch_id(self):
+        # 報告に書かれた commit（old）が、rebase で別の SHA になって head にある。
+        self.git("checkout", "-q", "-b", "feat")
+        old = self.commit("b.txt", "b\n", "fix: add b", date=1767230000)
+        self.git("checkout", "-q", "main")
+        self.commit("c.txt", "c\n", "chore: add c")
+        self.git("checkout", "-q", "-b", "feat2")
+        new = self.commit("b.txt", "b\n", "fix: add b", date=1767230000)
+
+        out = self.found(old, new)
+
+        self.assertFalse(out["in_target"])
+        self.assertEqual((out["match"], out["match_basis"]), (new, "patch_id"))
+        # c.txt にしか触れていない commit は候補にしない。
+        self.assertEqual([c["sha"] for c in out["candidates"]], [new])
+        self.assertTrue(out["candidates"][0]["same_author_date"])
+
+    def test_finds_a_merge_commit_replaced_on_a_rewritten_base(self):
+        # マージの後にベースブランチが書き換えられ、マージの commit が作り直された。
+        self.git("checkout", "-q", "-b", "feat")
+        self.commit("b.txt", "b\n", "fix: add b")
+        self.git("checkout", "-q", "main")
+        self.commit("c.txt", "c\n", "chore: add c")
+        self.git("merge", "-q", "--no-ff", "feat", "-m", "Merge feat")
+        old = self.git("rev-parse", "HEAD")
+        self.git("reset", "-q", "--hard", "HEAD~1")
+        self.commit("z.txt", "z\n", "chore: add z")
+        self.git("merge", "-q", "--no-ff", "feat", "-m", "Merge feat")
+        new = self.git("rev-parse", "HEAD")
+
+        out = self.found(old, "main")
+
+        self.assertEqual((out["match"], out["match_basis"]), (new, "patch_id"))
+        self.assertIsNotNone(out["fork_point"])
+
+    def test_falls_back_to_the_subject_and_author_date_when_the_diff_changed(self):
+        # 衝突の解消で差分が変わると patch id は一致しない。rebase でも変わらない件名と author の時刻で探す。
+        self.git("checkout", "-q", "-b", "feat")
+        old = self.commit("a.txt", "a\nb\n", "fix: extend a", date=1767230000)
+        self.git("checkout", "-q", "main")
+        self.commit("a.txt", "x\n", "chore: rewrite a")
+        new = self.commit("a.txt", "x\nb\n", "fix: extend a", date=1767230000)
+
+        out = self.found(old, "main")
+
+        self.assertEqual((out["match"], out["match_basis"]), (new, "subject_and_author_date"))
+        self.assertFalse(next(c for c in out["candidates"] if c["sha"] == new)["same_patch_id"])
+
+    def test_gives_no_match_when_two_candidates_share_the_patch_id(self):
+        self.git("checkout", "-q", "-b", "feat")
+        old = self.commit("b.txt", "b\n", "fix: add b")
+        self.git("checkout", "-q", "main")
+        self.commit("b.txt", "b\n", "fix: add b again")
+        self.git("rm", "-q", "b.txt")
+        self.git("commit", "-q", "-m", "revert b")
+        self.commit("b.txt", "b\n", "fix: add b once more")
+
+        out = self.found(old, "main")
+
+        self.assertEqual(sum(c["same_patch_id"] for c in out["candidates"]), 2)
+        self.assertEqual((out["match"], out["match_basis"]), (None, None))
+
+    def test_reports_a_commit_already_in_the_target(self):
+        old = self.git("rev-parse", "HEAD")
+        self.commit("b.txt", "b\n", "fix: add b")
+
+        out = self.found(old, "main")
+
+        self.assertEqual((out["in_target"], out["candidates"], out["match"]), (True, [], None))
+
+    def test_reports_a_commit_that_cannot_be_read(self):
+        out = self.found("0123456789abcdef0123456789abcdef01234567", "main")
+
+        self.assertEqual((out["old"]["exists"], out["candidates"], out["match"]), (False, [], None))
+
+    def test_rejects_arguments_that_look_like_options(self):
+        for args in (("--all", "main"), ("main", "-n1"), ("main",), ("main", "a b")):
+            with self.subTest(args=args):
+                self.assertEqual(self.find(*args).returncode, 2)
+
+    def test_fails_on_a_missing_target(self):
+        self.assertEqual(self.find("main", "nosuchbranch").returncode, 1)
+
 
 class FetchTests(unittest.TestCase):
     def setUp(self):
