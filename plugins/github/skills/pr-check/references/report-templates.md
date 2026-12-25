@@ -10,7 +10,7 @@ Create a summary table like this before evaluating:
 ## Comment Retrieval Verification
 
 ### PR State:
-- State: open / merged / closed (merged or closed: evaluate and report only, see step 1)
+- State: open / merged / closed (merged or closed: evaluate and report only, see step 2)
 - Head: [sha]
 
 ### CI on the Head:
@@ -53,7 +53,7 @@ Check that total retrieved = evaluated + not evaluated (a difference means a com
 ### Findings Listed in Summaries:
 - Total: X (duplicates of inline comments: X, only in a summary: X, of which filled in from earlier summaries: X)
 - Breakdown by summary:
-  - reviewer-bot (review, submitted_at): X [list headings] / count stated by the summary: N ✅/❌ matches
+  - reviewer-bot (review, submitted_at): X [list headings] / count stated by the summary: N ✅/❌ matches / duplicates matched by: [`inline_root_ids` / `#discussion_r` links / reviewer, commit, and text]
   - other-bot[bot] (general comment): X [list headings] / count stated by the summary: none
   - etc.
 - Omitted by the latest summary as already posted: N stated
@@ -159,14 +159,15 @@ The first two lines and the decisions each add up to X. "Reported earlier" count
 
 ### Counting and Policies
 - Filled in from earlier summaries: [stated count, summaries read, matched on] / none
-- Policies followed: [comment URL - policy] / none
+- Policies followed: [comment URL - policy (one line per policy in the comment) - the findings it settled or shaped] / none
+- Policies not applied: [comment URL - policy - why: names no finding evaluated in this run / the finding is gone at the head / already addressed at the head / overridden by a newer policy] / none
 - Already resolved, not replied to (open PR only): [finding - decision] / none
 
 ### Merged or Closed PR Only
 - Nothing was changed or posted.
 - Review bots on the final head: [bot - ✅ / ➖ (last reviewed sha, commits the PR added after it) / ❓]
-- Base branch: [base_ref] at [sha read] / not checked (no finding needed it)
-- Merge commit on the base branch: [merge_commit_sha] / replaced by [sha] (the base branch was rewritten) / not found / not checked
+- Base branch: [base_ref] at [sha read] / not checked (closed without merging, and no finding needed it)
+- Merge commit on the base branch: [merge_commit_sha] / replaced by [sha] (the base branch was rewritten; matched on: patch id / subject and author date) / not found / not merged
 - Proposals for an Issue or a new PR:
   - [finding] - [path:line on the base branch] - [why it still holds] - [the change you would make]
 - Fixed on the base branch after the merge: [finding - commit] / none

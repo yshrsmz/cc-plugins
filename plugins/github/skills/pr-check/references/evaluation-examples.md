@@ -86,7 +86,7 @@ Each example follows the analysis format in step 3 of [SKILL.md](../SKILL.md). T
 
 ## Review Comment #10: Cache key ignores the locale (resolved; the reply names a commit missing from the head)
 - **Category**: ⚠️ Issue
-- **Impact**: N/A - already fixed at the head. worker-agent replied "Fixed in `3c4d5e6`", but `git merge-base --is-ancestor 3c4d5e6 <head>` fails: the branch was rebased after the reply. `git log --format='%h %s' 1a2b3c4..<head> -- src/cache.py` shows `7f8a9b0` "fix(cache): include the locale in the key", with the same patch id as `3c4d5e6`
+- **Impact**: N/A - already fixed at the head. worker-agent replied "Fixed in `3c4d5e6`", but `git merge-base --is-ancestor 3c4d5e6 <head>` fails: the branch was rebased after the reply. `find-replacement-commit.sh 3c4d5e6 <head>` returns `match: 7f8a9b0` ("fix(cache): include the locale in the key") with `match_basis: patch_id`
 - **Cost**: N/A - nothing left to change
 - **Alignment**: N/A
 - **Future task**: N/A

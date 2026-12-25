@@ -39,9 +39,11 @@ Also collect the findings that have no inline thread (counted in pr-check step 2
 
 ## 3. Fetch review threads with IDs - MANDATORY EXECUTION
 
-You MUST fetch review threads to obtain `comment_id` (for reply API) and `thread_node_id` (for resolve API).
+You MUST fetch review threads to obtain `comment_id` (for reply API) and `thread_node_id` (for resolve API), and to see what was posted after pr-check retrieved the comments.
 
-Run the pr-check scripts. Resolve `../pr-check/scripts/` to an absolute path from the absolute path of this SKILL.md (the installed skill the host loaded), not relative to the target repository's working directory. For GitHub Enterprise, prefix both commands with `GH_HOST=<host>`:
+Fetch here even when pr-check ran earlier in this conversation (pr-check step 7 enters this skill at this step). Its `summary.json` was retrieved before the fixes were pushed and the replies confirmed, and replies, comments, and re-reviews may have been posted since; the checks for existing replies below and in 5e need that later state. Fetch only once: step 5e reads this fetch instead of fetching again.
+
+Run the pr-check scripts. The block writes to a new directory; if it runs in the same shell as pr-check's retrieval, note the path of pr-check's `summary.json` first, since `out` is set again. Resolve `../pr-check/scripts/` to an absolute path from the absolute path of this SKILL.md (the installed skill the host loaded), not relative to the target repository's working directory. For GitHub Enterprise, prefix both commands with `GH_HOST=<host>`:
 
 ```bash
 out="$(mktemp -d)"
@@ -55,9 +57,22 @@ If the pipeline exits non-zero, the fetch failed; stop and report the error. The
 - `threads[]`: every review thread (all pages), with `thread_id` (the `thread_node_id` for the resolve API), `root_comment_id` (the `comment_id` for the reply API), `is_resolved`, `is_outdated`, `path`, `line`, `root_author` (the same login as `author` in `inline_comments.items[]`), `root_body`, and the `replies` in the thread
 - `inline_comments.items[]`: the inline comments that are not minimized, with `id`, `node_id`, `in_reply_to_id`, `thread_id`, `path`, `line`, `author`, and `body`
 
+Then list what was posted or edited since pr-check's retrieval, comparing by id with pr-check's `summary.json` (the file pr-check step 2 wrote):
+
+```bash
+jq -n --slurpfile old "<pr-check summary.json>" --slurpfile new "$out/summary.json" \
+  -f "<absolute-path-to-pr-check>/scripts/changes-since.jq" > "$out/changes.json"
+```
+
+`changes.json` has `issue_comments` and `inline_comments` (each `new` or `edited`, with `id` and `author`), `reviews` (review summaries with a body, each `new` or `edited`; an approval without a body is not listed), `threads` (new threads, and threads resolved or unresolved since), and `head` (`before`, `after`, `changed`). A comment minimized since is in neither list, as the retrieval leaves minimized comments out. Read the bodies of the new and edited comments from `$out/summary.json` by id; they are the only comments beyond pr-check's evaluation that the checks for existing replies need.
+
+- `head.after` should be the last commit you pushed in pr-check step 6, or `head.before` when nothing was pushed. Any other head means someone else pushed after the evaluation: stop and tell the user, since the decisions may no longer hold.
+- Feedback posted or edited since belongs to a review round this evaluation did not cover: a new thread, a new or edited review summary, a new or edited thread reply that raises an objection or a new finding, and a new or edited general comment that pr-check would classify as review feedback. Do not post this evaluation's outcome over it: a thread with such a reply gets no reply and is not resolved in this run, a finding that such a summary or comment raises again is left out of the PR comment in 5e, and the rest of the plan goes ahead. List the feedback in the summary and propose running pr-check again.
+- If pr-check's `summary.json` is no longer available, skip only the comparison: still check `pr.head_sha` of this fetch against the head you expect (the last commit pushed in pr-check step 6, or the head pr-check evaluated), and stop if you cannot tell which that is. Then treat every general comment and thread reply as possibly new, for the checks above and for existing replies; the checks still work, at more reading.
+
 ### Check for existing replies
 
-A comment with a non-null `in_reply_to_id` is a reply in the thread of that comment. A thread counts as already replied only when one of its replies, by any account, reports the outcome of this evaluation: pr-check step 3 carried the outcome over from it as it was reported (see "Checking a reported outcome" there; a reply naming a fix commit that is not in the head does not count), or it states the same decision with the same fix commit, reason, or tracking URL (for example from an earlier run). A reply reporting FIX NOW whose decision is now ALREADY ADDRESSED with that same fix commit counts as the same, as in step 5e. Any other reply, such as a reviewer's follow-up question or an earlier acknowledgment, does not count, and that thread still gets the outcome reply.
+Use the threads and replies of this fetch, so that replies posted after pr-check's retrieval count too. A comment with a non-null `in_reply_to_id` is a reply in the thread of that comment. A thread counts as already replied only when one of its replies, by any account, reports the outcome of this evaluation: pr-check step 3 carried the outcome over from it as it was reported (see "Checking a reported outcome" there; a reply naming a fix commit that is not in the head does not count), or it states the same decision with the same fix commit, reason, or tracking URL (for example from an earlier run). A reply reporting FIX NOW whose decision is now ALREADY ADDRESSED with that same fix commit counts as the same, as in step 5e. Any other reply, such as a reviewer's follow-up question or an earlier acknowledgment, does not count, and that thread still gets the outcome reply.
 
 Mark already-replied threads in the plan and do not reply to them again. If such a thread is still unresolved, resolve it without a new reply, unless it is a DEFER without an Issue or task URL, which stays unresolved.
 
@@ -88,6 +103,8 @@ For each comment evaluated in `pr-check`, match it to its corresponding review t
 - [ ] Already-resolved threads are identified (will be skipped, except those this run fixed, which get the fix reply, and those whose earlier reply has to be reported again, which get the current outcome), and threads that already have a reply are identified (no new reply; resolve only if still unresolved and not a DEFER without an Issue or task URL)
 - [ ] Every DEFER item has an Issue or task URL, or is listed as deferred without an Issue for the summary
 - [ ] Comment count matches the pr-check evaluation count
+
+When the plan has nothing to post or resolve (every thread already replied and resolved, and no finding left for the PR comment), skip the question and go to step 6.
 
 **Ask the user to confirm with the question tool before proceeding** (`AskUserQuestion` in Claude Code; see [runtime.md](../../references/runtime.md)). Put the replies to be posted, the threads to be resolved, and the PR comment for findings without an inline thread (after leaving out outcomes already reported) in the question, because text written earlier in the same turn may not be shown while it is open. Do not end the turn with a question in prose.
 
@@ -145,8 +162,8 @@ Summaries and general comments have no reply thread and cannot be resolved, so r
 
 Before writing the comment, check whether an outcome is already on the PR, so that rerunning this skill or running it after pr-check does not post the same report twice. Two kinds of general comments count, whoever posted them:
 
-- An outcome report that pr-check step 3 carried the finding's outcome over from as it was reported (see "Checking a reported outcome" there). A report naming a fix commit that is not in the head does not count, so the finding is reported again with the commit or place that is in the head.
-- A comment posted or edited since pr-check retrieved the comments, such as this step's own comment from an earlier run. Run the pipeline from step 3 again (it reflects comments posted and edits made since) and read the entries of `issue_comments.items[]` that are new or whose `updated_at` is later than the retrieval (`url`, `body`; `by_viewer: true` marks the ones from the account you are using). One counts when it reports the same decision and the same fix commit, reason, or tracking URL.
+- An outcome report that pr-check step 3 carried the finding's outcome over from as it was reported (see "Checking a reported outcome" there). A report that names no commit counts when the decision it states holds. A report naming a fix commit that is not in the head does not count, so the finding is reported again with the commit or place that is in the head.
+- A comment posted or edited since pr-check retrieved the comments, such as this step's own comment from an earlier run: the `issue_comments` entries of `changes.json` from step 3 (read each `body` from step 3's `summary.json` by id; `by_viewer: true` marks the ones from the account you are using). One counts when it reports the same decision and the same fix commit, reason, or tracking URL.
 
 Leave out every finding whose outcome one of those comments already reports. A finding reported as FIX NOW whose decision is now ALREADY ADDRESSED with that same fix commit counts as already reported (the next run sees the earlier fix as already addressed). Any other finding whose decision or details changed since then is reported again. Post only the remaining findings, and skip the comment when none remain (note the skipped findings in the summary). Skip this step entirely when there are no findings without an inline thread.
 
@@ -190,6 +207,7 @@ After all operations complete, present a summary:
 - Already replied, resolved without a new reply: Y comments
 - Already resolved: Z comments (skipped; replied with the fix commit because this run fixed them: F; replied again because the earlier reply had to be reported again: G)
 - Findings without an inline thread reported in a PR comment: V findings (already reported earlier, not posted again: R)
+- Posted or edited after pr-check's retrieval and not covered by this evaluation: [new threads, new or edited review summaries, objections and new findings in replies and general comments, with URLs and the threads left without a reply; propose running pr-check again / none]
 - Failed: W comments (list details if any)
 
 ### Deferred without an Issue (threads left unresolved)

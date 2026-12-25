@@ -101,8 +101,13 @@ def ci_bucket($status; $conclusion):
        head_line: (if .side == "LEFT" then null else .line end),
        original_line,
        side: (.side // null),
+       # 複数行への指摘の始まりの行。1 行への指摘では null。
+       head_start_line: (if .start_side == "LEFT" then null else (.start_line // null) end),
+       original_start_line: (.original_start_line // null),
        commit_id,
        original_commit_id,
+       # 一緒に出されたレビュー（pulls/{N}/reviews の id）。サマリーとそのインラインの指摘を結び付ける。
+       review_id: (.pull_request_review_id // null),
        thread_id: $thread.thread_id,
        is_outdated: $thread.is_outdated,
        author: login,
@@ -117,11 +122,18 @@ def ci_bucket($status; $conclusion):
 # --- レビューサマリー（本文のあるもの。レビュアーごとに最新の 1 件と、それより前のもの） ---
 # 最新のサマリーが「投稿済みの指摘と同じなので再掲を省いた」として詳細を載せないことがある。
 # そのときに同じレビュアーの以前のサマリーから補えるよう、古いものも earlier に残す。
+# inline_root_ids は、そのレビューと一緒に出されたスレッドの起点のコメント。サマリーが指摘の見出しを
+# 載せないとき、どのインラインの指摘がそのサマリーのものかをこれで決める。
+| ([$inline[] | select(.in_reply_to_id == null and .pull_request_review_id != null)]
+   | group_by(.pull_request_review_id)
+   | map({key: (.[0].pull_request_review_id | tostring), value: (map(.id) | sort)})
+   | from_entries) as $roots_by_review
 | [.reviews[] | select(submitted and has_body)] as $reviews_all
 | ($reviews_all
    | group_by(reviewer)
    | map(sort_by(.submitted_at) | reverse
-         | map({id, submitted_at, author: login, reviewer: reviewer, author_type: .user.type, state, commit_id, body}))) as $reviews_by_author
+         | map({id, submitted_at, author: login, reviewer: reviewer, author_type: .user.type, state, commit_id,
+                inline_root_ids: ($roots_by_review[.id | tostring] // []), body}))) as $reviews_by_author
 | ([$reviews_by_author[] | .[0]] | sort_by(.submitted_at) | reverse) as $review_items
 | ([$reviews_by_author[] | .[1:][]] | sort_by(.submitted_at) | reverse) as $review_earlier
 
@@ -329,7 +341,13 @@ def ci_bucket($status; $conclusion):
           head_line: (if $side == "LEFT" then null else .line end),
           original_line: .originalLine,
           side: $side,
+          head_start_line: (if $root.start_side == "LEFT" then null else ($root.start_line // null) end),
+          original_start_line: ($root.original_start_line // null),
           original_commit_id: ($root.original_commit_id // null),
+          review_id: ($root.pull_request_review_id // null),
+          # 起点のコメントが付いた差分のハンク。末尾の行が指摘した行（複数行なら original_start_line からの範囲）で、
+          # outdated でも指摘時のコードが読める。
+          diff_hunk: ($root.diff_hunk // null),
           root_comment_id: $c[0].databaseId,
           root_author: $root_author,
           root_reviewer: ($root_author | reviewer_of),
