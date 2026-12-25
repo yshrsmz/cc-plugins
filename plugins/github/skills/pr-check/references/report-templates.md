@@ -23,11 +23,12 @@ Create a summary table like this before evaluating:
 - Total count: X comments (threads: X, of which resolved: X and outdated: X; replies: X)
 - Replies raising a new finding: X [list / none]
 - Threads split into several findings: [thread and its points (a), (b) / none] (extra findings: X)
-- Reviewers: [list all reviewer names including bots, one per `reviewer`]
-- Breakdown by reviewer (from `participants`; name the logins when there are several):
+- Reviewers (wrote review feedback, see step 2.5): [list all reviewer names including bots, one per `reviewer`]
+- Breakdown by reviewer (the reviewers above only, with their counts from `participants`; name the logins when there are several):
   - copilot-pull-request-reviewer[bot] (logins: Copilot, copilot-pull-request-reviewer[bot]): X comments
   - user1: X comments
   - etc.
+- Other participants (no review feedback): [name (logins) - PR author / fixes the PR / trigger commands only / notices only - X comments / none]
 - Logins merged by hand (not by the script): [logins and why / none]
 - Edited (updated_at != created_at): [author and updated time / none]
 
@@ -68,6 +69,9 @@ Check that total retrieved = evaluated + not evaluated (a difference means a com
 - Review summary claimed: "X comments" ✅/❌ Matches actual count
 - All reviewers accounted for: ✅/❌
 
+### Approvals and Change Requests (`review_states`):
+- [reviewer] - APPROVED / CHANGES_REQUESTED / DISMISSED - ✅ on the head / on an earlier head ([commit_id], commits the PR added after it: X / not in the head's history) / none
+
 ### Bot Response Status:
 - PR HEAD SHA: [sha]
 - Commit reviewed by the bot: [review commit_id / sha from the summary / neither]
@@ -87,7 +91,8 @@ Check that total retrieved = evaluated + not evaluated (a difference means a com
 - [ ] Counted the findings listed in summaries one by one and compared them with any count the summary states
 - [ ] Filled in the findings the latest summary omitted, from the same reviewer's earlier summaries (a remainder that could not be identified counts when it is recorded as "omitted, not identified" with its count)
 - [ ] Counted and verified comment counts
-- [ ] Listed all reviewers (humans AND bots)
+- [ ] Listed every participant (humans AND bots) as a reviewer or another participant
+- [ ] Checked on which head each approval and change request was given
 - [ ] Checked `updated_at` on each comment to spot in-place re-reviews
 - [ ] Cross-checked claimed vs actual comment counts
 - [ ] Ready to proceed to evaluation
@@ -143,11 +148,14 @@ The first two lines and the decisions each add up to X. "Reported earlier" count
 - [finding] - [each part and its decision] / none
 
 ### Reported Commits Not in the Head
-- [reply or comment URL] - [reported sha you relied on] - [cited instead: commit / path:line] / none
+- [reply or comment URL] - [reported sha] - [cited instead: commit / path:line] - [reported again in step 7 (open PR only)] / none
 
 ### CI
 - Not evaluated (transient or infrastructure): [name] ([url]) - [cause from the log] - rerun proposed / none
 - Pending: [names / none]
+
+### Approvals and Change Requests
+- [reviewer] - [APPROVED / CHANGES_REQUESTED / DISMISSED] - [on the head / on an earlier head: sha, commits after it: X] - [re-review proposed (open PR only) / -] / none
 
 ### Counting and Policies
 - Filled in from earlier summaries: [stated count, summaries read, matched on] / none

@@ -101,4 +101,13 @@ Each example follows the analysis format in step 3 of [SKILL.md](../SKILL.md). T
 - **Future task**: Part 2: yes - task 5.1 "Add the pagination fixture and tests" in the change's tasks.md
 - **Decision**: Part 1 ✅ FIX NOW; part 2 ⏭️ DEFER to task 5.1. Counted under DEFER, listed as a mixed finding
 - **Reasoning**: The test belongs to the same problem as the fix, so the thread stays one finding rather than being split. The reply states both parts: the fix commit for part 1 and the task link for part 2. The thread is resolved, since the deferred part has a tracking URL
+
+## Review Comment #12: Retry loop has no upper bound (only in a summary; an outcome report says it was fixed)
+- **Category**: 「低」 → 💡 Suggestion
+- **Impact**: N/A - already fixed at the head. worker-agent's result comment says "fixed all low-severity findings of the latest summary in `5d6e7f8`". `git merge-base --is-ancestor 5d6e7f8 <head>` succeeds, and `src/retry.py:18` at the head stops after `MAX_ATTEMPTS`; the diff of `5d6e7f8` was not read, since the code at the head settles it
+- **Cost**: N/A - nothing left to change
+- **Alignment**: N/A
+- **Future task**: N/A
+- **Decision**: ✔️ ALREADY ADDRESSED at `src/retry.py:18` (reported earlier: <comment URL>)
+- **Reasoning**: The code at the head is enough evidence, so the analysis cites the place rather than a commit whose diff was not read. The report states a commit that is in the head and nothing in it is wrong, so it counts as already reported: step 7 does not post this finding again, even though another account wrote the report
 ```
