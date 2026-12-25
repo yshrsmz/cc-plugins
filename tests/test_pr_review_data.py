@@ -830,9 +830,19 @@ class ChangesSinceTests(unittest.TestCase):
 
         out = self.changes(self.summary(), self.summary(later))
 
-        self.assertEqual([r["id"] for r in out["reviews"]], [230])
+        self.assertEqual([(r["id"], r["change"]) for r in out["reviews"]], [(230, "new")])
         self.assertEqual({(t["thread_id"], t["change"]) for t in out["threads"]}, {("PRRT_1", "resolved"), ("PRRT_9", "new")})
         self.assertEqual((out["head"]["before"], out["head"]["after"], out["head"]["changed"]), (HEAD, "f" * 40, True))
+
+
+    def test_lists_a_review_summary_whose_body_was_edited(self):
+        # レビューには編集の時刻が無い。同じ id で本文が変わったものを edited として返す。
+        later = copy.deepcopy(BUNDLE)
+        next(r for r in later["reviews"] if r["id"] == 206)["body"] = "## Pull request overview\nOne more finding."
+
+        out = self.changes(self.summary(), self.summary(later))
+
+        self.assertEqual([(r["id"], r["change"]) for r in out["reviews"]], [(206, "edited")])
 
 
 class FindReplacementCommitTests(unittest.TestCase):

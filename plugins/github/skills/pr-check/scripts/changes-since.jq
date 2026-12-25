@@ -6,7 +6,8 @@
 # id で突き合わせるので、手元の時計と GitHub の時刻のずれに左右されない。
 #   issue_comments  … 一般コメント。change は new（前に無い id）か edited（updated_at が変わった）
 #   inline_comments … インラインコメント（返信を含む）。change は new か edited
-#   reviews         … 前に無いレビューのサマリー（本文のあるもの。レビューは編集の時刻を持たない。本文の無い承認は出ない）
+#   reviews         … レビューのサマリー（本文のあるもの。本文の無い承認は出ない）。change は new か edited
+#                     （レビューは編集の時刻を持たないので、本文が変わったものを edited とする）
 #   threads         … 前に無いスレッド（new）と、resolve の状態が変わったスレッド（resolved / unresolved）
 #   head            … 前後の head の SHA と、変わったか
 # minimized のコメントは summarize が除くので、前の取得の後に minimized にされたものはどこにも出ない。
@@ -27,10 +28,14 @@
       head: {before: $o.pr.head_sha, after: $n.pr.head_sha, changed: ($o.pr.head_sha != $n.pr.head_sha)},
       issue_comments: changes(.issue_comments.items[]; {id, author, url, by_viewer, created_at, updated_at}),
       inline_comments: changes(.inline_comments.items[]; {id, author, thread_id, in_reply_to_id, path, created_at, updated_at}),
+      # レビューには編集の時刻が無いので、本文を比べて編集を見つける。
       reviews: (by_id($o | .reviews.items[], .reviews.earlier[]) as $before
                 | [$n | .reviews.items[], .reviews.earlier[]
-                   | select($before[.id | tostring] == null)
-                   | {id, author, reviewer, state, commit_id, submitted_at}]),
+                   | ($before[.id | tostring]) as $b
+                   | if $b == null then . + {change: "new"}
+                     elif $b.body != .body then . + {change: "edited"}
+                     else empty end
+                   | {id, author, reviewer, state, commit_id, submitted_at, change}]),
       threads: [$n.threads[]
                 | ($resolved_before[.thread_id]) as $b
                 | if $b == null then {thread_id, change: "new"}
