@@ -6,7 +6,7 @@
 # （chmod はしない。bash に渡して実行する）
 #
 # 取得するもの:
-#   - pulls/{N}             … head SHA、URL、状態（open / closed / merged）、ベースブランチ、マージのコミット
+#   - pulls/{N}             … head SHA、URL、作者、状態（open / closed / merged）、ベースブランチ、マージのコミット
 #   - pulls/{N}/comments    … インラインコメント
 #   - pulls/{N}/reviews     … レビューサマリー
 #   - issues/{N}/comments   … 一般コメント（多くのレビューボットがサマリーをここに書く）
@@ -119,6 +119,8 @@ jq -n \
       number: $number,
       head_sha: ($pull[0].head.sha // ""),
       url: $pull[0].html_url,
+      # 削除されたアカウントは user が null になる。summarize と同じく ghost と呼ぶ。
+      author: ($pull[0].user.login // "ghost"),
       state: (if $pull[0].merged_at != null then "merged" else $pull[0].state end),
       draft: ($pull[0].draft // false),
       merged_at: $pull[0].merged_at,

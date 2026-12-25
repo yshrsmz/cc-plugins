@@ -540,7 +540,7 @@ class SummarizeTests(unittest.TestCase):
         thread = next(t for t in out["threads"] if t["thread_id"] == "PRRT_3")
         self.assertEqual((thread["root_author"], thread["root_reviewer"]), ("Copilot", name))
         copilot = next(p for p in out["participants"] if p["reviewer"] == name)
-        self.assertEqual(copilot, {"reviewer": name, "logins": ["Copilot", name],
+        self.assertEqual(copilot, {"reviewer": name, "logins": ["Copilot", name], "is_pr_author": False,
                                    "inline_threads": 1, "inline_replies": 0, "reviews": 1, "issue_comments": 0})
         self.assertNotIn("Copilot", [p["reviewer"] for p in out["participants"]])
 
@@ -567,6 +567,65 @@ class SummarizeTests(unittest.TestCase):
         self.assertEqual(participants["me"]["inline_replies"], 1)
         # alice は最新のサマリー 202 と以前の 201 を書いた。インラインのスレッドは 105。
         self.assertEqual((participants["alice"]["reviews"], participants["alice"]["inline_threads"]), (2, 1))
+
+    def test_flags_the_pr_author_among_participants(self):
+        # 作者は返信や結果の報告を書くので participants に入る。レビュアーとして数えるかの材料にする。
+        participants = {p["reviewer"]: p for p in self.summarize()["participants"]}
+
+        self.assertTrue(participants["me"]["is_pr_author"])
+        self.assertEqual([r for r, p in participants.items() if p["is_pr_author"]], ["me"])
+
+    def test_flags_no_participant_without_a_pr_author(self):
+        bundle = copy.deepcopy(BUNDLE)
+        del bundle["pr"]["author"]
+
+        participants = self.summarize(bundle)["participants"]
+
+        self.assertFalse(any(p["is_pr_author"] for p in participants))
+
+    def test_keeps_the_latest_approval_or_change_request_per_reviewer(self):
+        # alice は変更を要求（201）した後にコメント（202）と承認（203）をした。コメントは状態を変えない。
+        # 本文の無い承認（203、205）も数える。
+        states = {s["reviewer"]: s for s in self.summarize()["review_states"]}
+
+        self.assertEqual(sorted(states), ["alice", "bob"])
+        self.assertEqual((states["alice"]["state"], states["alice"]["submitted_at"]), ("APPROVED", "2026-01-01T14:00:00Z"))
+        self.assertEqual(states["bob"]["state"], "APPROVED")
+        self.assertEqual(states["alice"]["commit_id"], BUNDLE["reviews"][2]["commit_id"])
+        self.assertFalse(states["alice"]["at_head"])
+
+    def test_marks_a_review_state_on_the_head(self):
+        bundle = copy.deepcopy(BUNDLE)
+        bundle["reviews"].append({"id": 213, "submitted_at": "2026-01-01T21:00:00Z", "commit_id": HEAD,
+                                  "user": {"login": "alice", "type": "User"}, "state": "CHANGES_REQUESTED", "body": ""})
+
+        states = {s["reviewer"]: s for s in self.summarize(bundle)["review_states"]}
+
+        self.assertEqual((states["alice"]["state"], states["alice"]["at_head"]), ("CHANGES_REQUESTED", True))
+        self.assertFalse(states["bob"]["at_head"])
+
+    def test_a_dismissed_review_replaces_the_approval(self):
+        bundle = copy.deepcopy(BUNDLE)
+        bundle["reviews"].append({"id": 214, "submitted_at": "2026-01-01T22:00:00Z", "commit_id": HEAD,
+                                  "user": {"login": "bob", "type": "User"}, "state": "DISMISSED", "body": ""})
+
+        states = {s["reviewer"]: s for s in self.summarize(bundle)["review_states"]}
+
+        self.assertEqual(states["bob"]["state"], "DISMISSED")
+
+    def test_groups_a_bot_approval_under_one_reviewer(self):
+        bundle = copy.deepcopy(BUNDLE)
+        bundle["reviews"].append({"id": 215, "submitted_at": "2026-01-01T23:00:00Z", "commit_id": HEAD,
+                                  "user": {"login": "copilot-pull-request-reviewer[bot]", "type": "Bot"},
+                                  "state": "APPROVED", "body": ""})
+        bundle["reviews"].append({"id": 216, "submitted_at": "2026-01-01T20:00:00Z", "commit_id": HEAD,
+                                  "user": {"login": "me", "type": "User"}, "state": "PENDING", "body": ""})
+
+        states = {s["reviewer"]: s for s in self.summarize(bundle)["review_states"]}
+
+        copilot = states["copilot-pull-request-reviewer[bot]"]
+        self.assertEqual((copilot["is_bot"], copilot["at_head"]), (True, True))
+        self.assertNotIn("me", states)
 
 
 class OverviewTests(unittest.TestCase):
@@ -602,6 +661,8 @@ class OverviewTests(unittest.TestCase):
         self.assertEqual(len(overview["threads"]), len(summary["threads"]))
         self.assertEqual([r["id"] for r in overview["reviews"]["earlier"]],
                          [r["id"] for r in summary["reviews"]["earlier"]])
+        self.assertEqual(overview["review_states"], summary["review_states"])
+        self.assertEqual(overview["pr"]["author"], "me")
 
     def test_shows_the_first_line_without_html_comments_and_the_length(self):
         bundle = copy.deepcopy(BUNDLE)
@@ -666,6 +727,7 @@ class FetchTests(unittest.TestCase):
         return {
             f"{base}/pulls/12": [{"head": {"sha": HEAD}, "base": {"ref": "main"},
                                   "html_url": "https://github.com/octo/widgets/pull/12",
+                                  "user": {"login": "worker-agent[bot]"},
                                   "state": "closed", "draft": False, "merged_at": "2026-01-02T00:00:00Z",
                                   "closed_at": "2026-01-02T00:00:00Z", "merge_commit_sha": "9" * 40}],
             # 2 ページに分かれた応答を 1 つの配列に平らにすること。
@@ -686,7 +748,8 @@ class FetchTests(unittest.TestCase):
         bundle = json.loads(result.stdout)
         # merged_at があれば state は merged（REST の state は closed のまま）。
         self.assertEqual(bundle["pr"], {"owner": "octo", "repo": "widgets", "number": 12, "head_sha": HEAD,
-                                        "url": "https://github.com/octo/widgets/pull/12", "state": "merged",
+                                        "url": "https://github.com/octo/widgets/pull/12",
+                                        "author": "worker-agent[bot]", "state": "merged",
                                         "draft": False, "merged_at": "2026-01-02T00:00:00Z",
                                         "closed_at": "2026-01-02T00:00:00Z", "base_ref": "main",
                                         "merge_commit_sha": "9" * 40})
@@ -725,6 +788,15 @@ class FetchTests(unittest.TestCase):
                 pr = json.loads(result.stdout)["pr"]
                 self.assertEqual(pr["merge_commit_sha"], expected)
                 self.assertEqual(pr["base_ref"], "main")
+
+    def test_names_a_deleted_pr_author_ghost(self):
+        pages = self.pages()
+        pages["repos/octo/widgets/pulls/12"][0]["user"] = None
+
+        result = self.fetch(pages, "octo", "widgets", "12")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["pr"]["author"], "ghost")
 
     def test_fails_without_a_head_sha(self):
         # head が取れないと CI を取る先が決まらない。空の CI を返さずに失敗する。
