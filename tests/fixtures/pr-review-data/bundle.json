@@ -111,7 +111,10 @@
       "commit_id": "abcdef1234567890abcdef1234567890abcdef12",
       "original_commit_id": "0123456789abcdef0123456789abcdef01234567",
       "pull_request_review_id": 201,
-      "diff_hunk": "@@ -5,3 +5,3 @@ def run():\n     x = load()\n-    y = x.get(\"a\")\n+    y = x[\"a\"]"
+      "diff_hunk": "@@ -5,3 +5,3 @@ def run():\n     x = load()\n-    y = x.get(\"a\")\n+    y = x[\"a\"]",
+      "start_line": null,
+      "original_start_line": 6,
+      "start_side": "RIGHT"
     }
   ],
   "reviews": [

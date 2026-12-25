@@ -660,6 +660,28 @@ class SummarizeTests(unittest.TestCase):
         self.assertTrue(threads["PRRT_2"]["diff_hunk"].endswith('y = x["a"]'))
         self.assertEqual(threads["PRRT_1"]["diff_hunk"], BUNDLE["inline_comments"][0]["diff_hunk"])
 
+    def test_keeps_the_start_of_a_comment_on_several_lines(self):
+        # 105 は元の commit の 6〜7 行目への指摘で、outdated なので head には位置が無い。
+        # ハンクの末尾の何行が指摘の範囲かを original_start_line で決められるようにする。
+        out = self.summarize()
+        threads = {t["thread_id"]: t for t in out["threads"]}
+
+        self.assertEqual((threads["PRRT_2"]["original_start_line"], threads["PRRT_2"]["original_line"],
+                          threads["PRRT_2"]["head_start_line"]), (6, 7, None))
+        self.assertEqual((threads["PRRT_1"]["original_start_line"], threads["PRRT_1"]["head_start_line"]), (None, None))
+        item = next(c for c in out["inline_comments"]["items"] if c["id"] == 105)
+        self.assertEqual((item["original_start_line"], item["head_start_line"]), (6, None))
+
+    def test_keeps_the_head_start_line_on_the_right_side_only(self):
+        bundle = copy.deepcopy(BUNDLE)
+        bundle["inline_comments"][0].update({"start_line": 8, "original_start_line": 8, "start_side": "RIGHT"})
+        bundle["inline_comments"][4].update({"start_line": 5, "start_side": "LEFT"})
+
+        threads = {t["thread_id"]: t for t in self.summarize(bundle)["threads"]}
+
+        self.assertEqual(threads["PRRT_1"]["head_start_line"], 8)
+        self.assertIsNone(threads["PRRT_2"]["head_start_line"])
+
     def test_gives_no_diff_hunk_when_the_rest_root_is_missing(self):
         bundle = copy.deepcopy(BUNDLE)
         bundle["inline_comments"] = [c for c in bundle["inline_comments"] if c["id"] != 101]
@@ -731,6 +753,7 @@ class OverviewTests(unittest.TestCase):
             with self.subTest(thread=full["thread_id"]):
                 self.assertEqual(seen["original_commit_id"], full["original_commit_id"])
                 self.assertEqual(seen["review_id"], full["review_id"])
+                self.assertEqual(seen["original_start_line"], full["original_start_line"])
                 self.assertNotIn("diff_hunk", seen)
         review = next(r for r in overview["reviews"]["items"] if r["id"] == 204)
         self.assertEqual(review["inline_root_ids"], [101])

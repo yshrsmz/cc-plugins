@@ -101,6 +101,9 @@ def ci_bucket($status; $conclusion):
        head_line: (if .side == "LEFT" then null else .line end),
        original_line,
        side: (.side // null),
+       # 複数行への指摘の始まりの行。1 行への指摘では null。
+       head_start_line: (if .start_side == "LEFT" then null else (.start_line // null) end),
+       original_start_line: (.original_start_line // null),
        commit_id,
        original_commit_id,
        # 一緒に出されたレビュー（pulls/{N}/reviews の id）。サマリーとそのインラインの指摘を結び付ける。
@@ -338,9 +341,12 @@ def ci_bucket($status; $conclusion):
           head_line: (if $side == "LEFT" then null else .line end),
           original_line: .originalLine,
           side: $side,
+          head_start_line: (if $root.start_side == "LEFT" then null else ($root.start_line // null) end),
+          original_start_line: ($root.original_start_line // null),
           original_commit_id: ($root.original_commit_id // null),
           review_id: ($root.pull_request_review_id // null),
-          # 起点のコメントが付いた差分のハンク。末尾の行が指摘した行で、outdated でも指摘時のコードが読める。
+          # 起点のコメントが付いた差分のハンク。末尾の行が指摘した行（複数行なら original_start_line からの範囲）で、
+          # outdated でも指摘時のコードが読める。
           diff_hunk: ($root.diff_hunk // null),
           root_comment_id: $c[0].databaseId,
           root_author: $root_author,

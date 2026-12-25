@@ -6,9 +6,10 @@
 # id で突き合わせるので、手元の時計と GitHub の時刻のずれに左右されない。
 #   issue_comments  … 一般コメント。change は new（前に無い id）か edited（updated_at が変わった）
 #   inline_comments … インラインコメント（返信を含む）。change は new か edited
-#   reviews         … 前に無いレビューのサマリー（本文のあるもの。レビューは編集の時刻を持たない）
+#   reviews         … 前に無いレビューのサマリー（本文のあるもの。レビューは編集の時刻を持たない。本文の無い承認は出ない）
 #   threads         … 前に無いスレッド（new）と、resolve の状態が変わったスレッド（resolved / unresolved）
 #   head            … 前後の head の SHA と、変わったか
+# minimized のコメントは summarize が除くので、前の取得の後に minimized にされたものはどこにも出ない。
 
 ($old[0]) as $o
 | ($new[0]) as $n

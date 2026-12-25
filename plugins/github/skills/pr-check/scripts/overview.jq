@@ -45,6 +45,8 @@ def review_entry: {id, author, reviewer, submitted_at, state, commit_id, inline_
     head_line,
     original_line,
     side,
+    head_start_line,
+    original_start_line,
     original_commit_id,
     review_id,
     is_resolved,
