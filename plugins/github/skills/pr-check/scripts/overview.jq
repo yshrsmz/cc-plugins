@@ -28,6 +28,7 @@ def review_entry: {id, author, reviewer, submitted_at, state, commit_id, body_ch
     not_passing: [.ci.items[] | select(.result == "fail" or .result == "cancel" or .result == "pending") | {name, kind, id, app, result, url}]
   },
   participants,
+  review_states,
   inline_comments: {
     count: .inline_comments.count,
     root_count: .inline_comments.root_count,

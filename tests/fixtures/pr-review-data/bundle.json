@@ -5,6 +5,7 @@
     "number": 12,
     "head_sha": "abcdef1234567890abcdef1234567890abcdef12",
     "url": "https://github.com/octo/widgets/pull/12",
+    "author": "me",
     "state": "open",
     "draft": false,
     "merged_at": null,

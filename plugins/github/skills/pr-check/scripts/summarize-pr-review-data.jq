@@ -74,6 +74,7 @@ def ci_bucket($status; $conclusion):
 (.pr.head_sha // "") as $head
 | if $head == "" then error("pr.head_sha is empty; cannot match reviewed commits against HEAD") else . end
 | .viewer as $viewer
+| (.pr.author // null) as $pr_author
 | ($labels | map(regex_escape) | join("|")) as $label_re
 
 # --- スレッドとインラインコメントの対応 ---
@@ -123,6 +124,18 @@ def ci_bucket($status; $conclusion):
          | map({id, submitted_at, author: login, reviewer: reviewer, author_type: .user.type, state, commit_id, body}))) as $reviews_by_author
 | ([$reviews_by_author[] | .[0]] | sort_by(.submitted_at) | reverse) as $review_items
 | ([$reviews_by_author[] | .[1:][]] | sort_by(.submitted_at) | reverse) as $review_earlier
+
+# --- 承認と変更の要求（レビュアーごとに、効いている最新の状態） ---
+# GitHub と同じく、COMMENTED は状態を変えないので飛ばし、APPROVED / CHANGES_REQUESTED / DISMISSED の
+# 最新の 1 件を取る。承認は本文が空のことが多いので、本文の有無では絞らない。
+# at_head は、その状態がどの commit に対するものかを head と比べた結果。
+| ([.reviews[] | select(submitted and (.state == "APPROVED" or .state == "CHANGES_REQUESTED" or .state == "DISMISSED"))]
+   | group_by(reviewer)
+   | map((map(login) | unique) as $logins
+         | sort_by(.submitted_at) | last
+         | {reviewer: reviewer, logins: $logins, is_bot: is_bot, state, commit_id, submitted_at,
+            at_head: (.commit_id != null and .commit_id == $head)})
+   | sort_by(.submitted_at) | reverse) as $review_states
 
 # --- 一般コメント（本文のあるもの） ---
 | [.issue_comments[] | select(has_body)] as $issue_all
@@ -268,9 +281,11 @@ def ci_bucket($status; $conclusion):
        ($review_earlier[] | {r: .reviewer, l: .author, k: "earlier_review"}),
        ($issue_items[] | {r: .reviewer, l: .author, k: "issue_comment"})]
       | group_by(.r)
-      | map({
+      | map((map(.l) | unique) as $logins | {
           reviewer: .[0].r,
-          logins: (map(.l) | unique),
+          logins: $logins,
+          # PR の作者。指摘を出していなければレビュアーとして数えない（SKILL.md の step 2.5）。
+          is_pr_author: ($pr_author != null and ($logins | index($pr_author)) != null),
           inline_threads: (map(select(.k == "thread")) | length),
           inline_replies: (map(select(.k == "reply")) | length),
           reviews: (map(select(.k == "review" or .k == "earlier_review")) | length),
@@ -286,6 +301,7 @@ def ci_bucket($status; $conclusion):
       replies: [$inline_items[] | select(.in_reply_to_id != null) | {id, author, in_reply_to_id}],
       items: $inline_items
     },
+    review_states: $review_states,
     reviews: {
       count: ($review_items | length),
       reviewers: ([$reviews_all[] | reviewer] | unique),
