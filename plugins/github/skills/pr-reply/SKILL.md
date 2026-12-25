@@ -64,11 +64,11 @@ jq -n --slurpfile old "<pr-check summary.json>" --slurpfile new "$out/summary.js
   -f "<absolute-path-to-pr-check>/scripts/changes-since.jq" > "$out/changes.json"
 ```
 
-`changes.json` has `issue_comments` and `inline_comments` (each `new` or `edited`, with `id` and `author`), `reviews` (new review summaries with a body; an approval without a body is not listed), `threads` (new threads, and threads resolved or unresolved since), and `head` (`before`, `after`, `changed`). A comment minimized since is in neither list, as the retrieval leaves minimized comments out. Read the bodies of the new and edited comments from `$out/summary.json` by id; they are the only comments beyond pr-check's evaluation that the checks for existing replies need.
+`changes.json` has `issue_comments` and `inline_comments` (each `new` or `edited`, with `id` and `author`), `reviews` (review summaries with a body, each `new` or `edited`; an approval without a body is not listed), `threads` (new threads, and threads resolved or unresolved since), and `head` (`before`, `after`, `changed`). A comment minimized since is in neither list, as the retrieval leaves minimized comments out. Read the bodies of the new and edited comments from `$out/summary.json` by id; they are the only comments beyond pr-check's evaluation that the checks for existing replies need.
 
 - `head.after` should be the last commit you pushed in pr-check step 6, or `head.before` when nothing was pushed. Any other head means someone else pushed after the evaluation: stop and tell the user, since the decisions may no longer hold.
-- A new review or a new thread belongs to a review round this evaluation did not cover. Do not reply to it; list it in the summary and propose running pr-check again.
-- If pr-check's `summary.json` is no longer available, skip the comparison and treat every general comment and thread reply as possibly new when checking for existing replies; the checks still work, at more reading.
+- Feedback posted or edited since belongs to a review round this evaluation did not cover: a new thread, a new or edited review summary, a new or edited thread reply that raises an objection or a new finding, and a new or edited general comment that pr-check would classify as review feedback. Do not post this evaluation's outcome over it: a thread with such a reply gets no reply and is not resolved in this run, a finding that such a summary or comment raises again is left out of the PR comment in 5e, and the rest of the plan goes ahead. List the feedback in the summary and propose running pr-check again.
+- If pr-check's `summary.json` is no longer available, skip only the comparison: still check `pr.head_sha` of this fetch against the head you expect (the last commit pushed in pr-check step 6, or the head pr-check evaluated), and stop if you cannot tell which that is. Then treat every general comment and thread reply as possibly new, for the checks above and for existing replies; the checks still work, at more reading.
 
 ### Check for existing replies
 
@@ -207,7 +207,7 @@ After all operations complete, present a summary:
 - Already replied, resolved without a new reply: Y comments
 - Already resolved: Z comments (skipped; replied with the fix commit because this run fixed them: F; replied again because the earlier reply had to be reported again: G)
 - Findings without an inline thread reported in a PR comment: V findings (already reported earlier, not posted again: R)
-- Posted after pr-check's retrieval and not covered by this evaluation: [new reviews and new threads, with URLs; propose running pr-check again / none]
+- Posted or edited after pr-check's retrieval and not covered by this evaluation: [new threads, new or edited review summaries, objections and new findings in replies and general comments, with URLs and the threads left without a reply; propose running pr-check again / none]
 - Failed: W comments (list details if any)
 
 ### Deferred without an Issue (threads left unresolved)
