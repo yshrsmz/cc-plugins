@@ -314,6 +314,7 @@ If the claim does not hold, evaluate the finding from scratch. An outcome carrie
 
 - A resolved thread that already has a reply reporting an outcome (a decision with its fix commit, reason, or tracking URL): carry that decision over as "Checking a reported outcome" describes. If it no longer holds, evaluate the thread from scratch.
 - A resolved thread without such a reply: evaluate it like an open one. Step 7 does not reopen or reply to it unless this run fixes it (FIX NOW); every other decision on it goes only into the step 8 report.
+- A resolved thread whose reply has to be reported again (it names a fix commit missing from the head, or a part's decision changed; see "Checking a reported outcome"): step 7 replies with the current outcome and leaves the thread resolved, so the thread does not keep pointing at a commit that no longer exists or an outcome that changed.
 
 **Outdated threads** (`is_outdated: true`): the code the comment points at changed after the comment was made. That does not show the finding was handled; evaluate the thread like any other, resolved or not:
 
@@ -412,7 +413,7 @@ After the push, report the outcome of every finding evaluated in step 3 back on 
 
 ### Inline comment threads
 
-Reply to each evaluated inline comment thread with its decision and then resolve it by following steps 3–6 of the [pr-reply skill](../pr-reply/SKILL.md), using the evaluation from step 3 of this run. Threads you did not fix in this run (ALREADY ADDRESSED with its fix commit or code location, SKIP, and DEFER with the URL of the Issue or task that tracks it) are resolved too, after a reply that gives the evidence or the reason. A DEFER without such a URL (step 3, rule 4) gets a reply with the reason but stays unresolved, and goes into the step 8 report. Do not reply again to threads that already have a reply reporting this evaluation's outcome (see "Check for existing replies"); resolve them if they are still unresolved, except a DEFER without a tracking URL. A thread whose only replies are questions or acknowledgments still gets the outcome reply. Threads that were already resolved get a reply only when this run fixed them (see "Resolved threads" in step 3).
+Reply to each evaluated inline comment thread with its decision and then resolve it by following steps 3–6 of the [pr-reply skill](../pr-reply/SKILL.md), using the evaluation from step 3 of this run. Threads you did not fix in this run (ALREADY ADDRESSED with its fix commit or code location, SKIP, and DEFER with the URL of the Issue or task that tracks it) are resolved too, after a reply that gives the evidence or the reason. A DEFER without such a URL (step 3, rule 4) gets a reply with the reason but stays unresolved, and goes into the step 8 report. Do not reply again to threads that already have a reply reporting this evaluation's outcome (see "Check for existing replies"); resolve them if they are still unresolved, except a DEFER without a tracking URL. A thread whose only replies are questions or acknowledgments still gets the outcome reply. Threads that were already resolved get a reply only when this run fixed them, or when their earlier reply has to be reported again; they stay resolved (see "Resolved threads" in step 3).
 
 ### Findings without an inline thread
 

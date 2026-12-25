@@ -85,7 +85,7 @@ For each comment evaluated in `pr-check`, match it to its corresponding review t
 
 - [ ] All FIX NOW comments are mapped to a commit hash, and all ALREADY ADDRESSED comments to a fix commit or a code location
 - [ ] All threads have valid thread IDs for resolve operations
-- [ ] Already-resolved threads are identified (will be skipped, except those this run fixed, which get the fix reply), and threads that already have a reply are identified (no new reply; resolve only if still unresolved and not a DEFER without an Issue or task URL)
+- [ ] Already-resolved threads are identified (will be skipped, except those this run fixed, which get the fix reply, and those whose earlier reply has to be reported again, which get the current outcome), and threads that already have a reply are identified (no new reply; resolve only if still unresolved and not a DEFER without an Issue or task URL)
 - [ ] Every DEFER item has an Issue or task URL, or is listed as deferred without an Issue for the summary
 - [ ] Comment count matches the pr-check evaluation count
 
@@ -173,7 +173,7 @@ Then resolve the thread as in d, unless one part or finding is a DEFER without a
 - **DEFER with a tracking URL**: Reply with defer reason and the URL of the Issue or task that tracks it, then resolve the thread. Never reply only "will fix in a separate PR"
 - **DEFER without a tracking URL**: Reply with defer reason and why no Issue was created. Do NOT resolve; list it under "Deferred without an Issue"
 - **Mixed decisions and split threads**: One reply with every part or finding (f); resolve unless one of them is a DEFER without a tracking URL
-- **Already resolved**: Skip entirely (note in summary), unless this run fixed it (FIX NOW): then reply with the fix commit and leave it resolved
+- **Already resolved**: Skip entirely (note in summary), unless this run fixed it (FIX NOW), or its earlier reply has to be reported again (pr-check step 3, "Resolved threads"): then reply with the fix commit or the current outcome and leave it resolved
 - **Already replied**: Do not reply again; resolve the thread if it is still unresolved, except a DEFER without a tracking URL (note in summary)
 - **Execution order**: Process one comment at a time (reply first, then resolve unless it is a DEFER without a tracking URL)
 - **Error handling**: Report failures but continue with remaining comments
@@ -188,7 +188,7 @@ After all operations complete, present a summary:
 - Replied and resolved: X comments (FIX NOW: A, ALREADY ADDRESSED: D, SKIP: B, DEFER with a tracking URL: C; mixed decisions are counted under the decision pr-check counted them under, and listed: [finding - parts / none])
 - Replied and left unresolved: U comments (DEFER without a tracking URL)
 - Already replied, resolved without a new reply: Y comments
-- Already resolved: Z comments (skipped; replied with the fix commit because this run fixed them: F)
+- Already resolved: Z comments (skipped; replied with the fix commit because this run fixed them: F; replied again because the earlier reply had to be reported again: G)
 - Findings without an inline thread reported in a PR comment: V findings (already reported earlier, not posted again: R)
 - Failed: W comments (list details if any)
 
